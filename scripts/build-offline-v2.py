@@ -735,6 +735,11 @@ function startGradeDiagnostic() {
 
 // ========== 加载下一道题 ==========
 function loadNextQuestion() {
+    // 想法已填但没来得及点错因就切题：先存入本题错题记录，避免丢失
+    const noteEl = document.getElementById('reasonNote');
+    if (noteEl && noteEl.value.trim() && fsrs) {
+        fsrs.updateLastError(null, noteEl.value.trim());
+    }
     const question = engine.getNextQuestion(session);
     if (!question) { showResults(); return; }
     currentQuestion = question;
@@ -760,6 +765,11 @@ function loadNextQuestion() {
     document.getElementById('hintBox').style.display = 'none';
     document.getElementById('parseBox').style.display = 'none';
     document.getElementById('hintBtn').style.display = 'inline-block';
+    // 复位错因标记控件，避免残留到下一题
+    if (noteEl) noteEl.value = '';
+    document.querySelectorAll('#parseBox .reason-btn').forEach(b => b.classList.remove('selected'));
+    const fixHint = document.getElementById('fixHint');
+    if (fixHint) { fixHint.style.display = 'none'; fixHint.textContent = ''; }
     const optionsContainer = document.getElementById('optionsContainer');
     optionsContainer.innerHTML = '';
     question.question.options.forEach((option, index) => {
