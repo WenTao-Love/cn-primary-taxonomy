@@ -368,7 +368,7 @@ class DiagnosticEngine {
         return this.getNextQuestion(session);
       }
       session.currentTopicId = question.topicId;
-      session.questionCount++;
+      // 计数统一由提交动作驱动（submitAnswer/submitConfirmAnswer），出题不计数
       return {
         type: 'practice',
         question: question,
@@ -453,6 +453,9 @@ class DiagnosticEngine {
    * @param {number} answerIndex - 答案索引
    */
   submitAnswer(session, questionId, answerIndex) {
+    // 防重入：本题已提交过就忽略后续点击（UI 也会禁用按钮，双保险）
+    if (session._submitted) return null;
+    session._submitted = true;
     const question = this.questions.find(q => q.id === questionId);
     if (!question) {
       throw new Error(`Question not found: ${questionId}`);
@@ -490,9 +493,11 @@ class DiagnosticEngine {
 
     // 如果答对了
     if (isCorrect) {
-      if (session.results.unstable.find(u => u.topicId === topicId)) {
-        // 之前答错过，现在确认题答对了，保持不稳状态
-      } else {
+      // 三态互斥（与 root-cause-diagnosis.js 的 _alreadyMarked 口径一致）：
+      // 已判过薄弱/不稳的保持原判定不降级，避免同一知识点重复出现在多个清单
+      const already = ['weak', 'unstable', 'mastered']
+        .some(k => session.results[k].some(r => r.topicId === topicId));
+      if (!already) {
         session.results.mastered.push({
           topicId,
           questionId,
@@ -567,6 +572,9 @@ class DiagnosticEngine {
    * 提交确认题答案
    */
   submitConfirmAnswer(session, questionId, answerIndex) {
+    // 防重入：确认题已提交过就忽略后续点击
+    if (session._submitted) return null;
+    session._submitted = true;
     const question = this.questions.find(q => q.id === questionId);
     if (!question) {
       throw new Error(`Question not found: ${questionId}`);
@@ -588,12 +596,16 @@ class DiagnosticEngine {
     session.questionCount++;
 
     if (isCorrect) {
-      // 确认题答对 → 不稳
-      session.results.unstable.push({
-        topicId,
-        questionId,
-        message: '第一题答错，确认题答对，判定为不稳'
-      });
+      // 确认题答对 → 不稳；已判过薄弱/掌握则保持原判定（与共享组件口径一致）
+      const already = ['weak', 'unstable', 'mastered']
+        .some(k => session.results[k].some(r => r.topicId === topicId));
+      if (!already) {
+        session.results.unstable.push({
+          topicId,
+          questionId,
+          message: '第一题答错，确认题答对，判定为不稳'
+        });
+      }
       return { correct: true, isConfirm: true, markedAs: 'unstable' };
     } else {
       // 确认题也答错 → 薄弱

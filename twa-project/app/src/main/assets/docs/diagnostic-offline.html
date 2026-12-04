@@ -27,6 +27,7 @@
         .search-input { flex: 1; padding: 12px 15px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 16px; }
         .search-input:focus { outline: none; border-color: #667eea; }
         .btn { padding: 12px 24px; border: none; border-radius: 8px; font-size: 16px; font-weight: 500; cursor: pointer; transition: all 0.2s; }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
         .btn-primary { background: #667eea; color: white; }
         .btn-primary:hover { background: #5a67d8; }
         .btn-secondary { background: #edf2f7; color: #4a5568; }
@@ -302,6 +303,7 @@
             <div style="display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap;">
                 <button class="btn btn-success" id="retestBtn" onclick="retest()">🔄 盲区重测</button>
                 <button class="btn btn-warning" id="weakPracticeBtn" onclick="startWeakPractice()">🎯 定向练习薄弱点</button>
+                <button class="btn btn-primary" id="nextReviewBtn" onclick="startReview()" style="display:none;"></button>
                 <button class="btn btn-primary" onclick="exportResult()">📤 导出结果</button>
                 <button class="btn btn-secondary" onclick="backToEntry()">📚 重新选题</button>
             </div>
@@ -750,7 +752,7 @@ class DiagnosticEngine {
         return this.getNextQuestion(session);
       }
       session.currentTopicId = question.topicId;
-      session.questionCount++;
+      // 计数统一由提交动作驱动（submitAnswer/submitConfirmAnswer），出题不计数
       return {
         type: 'practice',
         question: question,
@@ -835,6 +837,9 @@ class DiagnosticEngine {
    * @param {number} answerIndex - 答案索引
    */
   submitAnswer(session, questionId, answerIndex) {
+    // 防重入：本题已提交过就忽略后续点击（UI 也会禁用按钮，双保险）
+    if (session._submitted) return null;
+    session._submitted = true;
     const question = this.questions.find(q => q.id === questionId);
     if (!question) {
       throw new Error(`Question not found: ${questionId}`);
@@ -872,9 +877,11 @@ class DiagnosticEngine {
 
     // 如果答对了
     if (isCorrect) {
-      if (session.results.unstable.find(u => u.topicId === topicId)) {
-        // 之前答错过，现在确认题答对了，保持不稳状态
-      } else {
+      // 三态互斥（与 root-cause-diagnosis.js 的 _alreadyMarked 口径一致）：
+      // 已判过薄弱/不稳的保持原判定不降级，避免同一知识点重复出现在多个清单
+      const already = ['weak', 'unstable', 'mastered']
+        .some(k => session.results[k].some(r => r.topicId === topicId));
+      if (!already) {
         session.results.mastered.push({
           topicId,
           questionId,
@@ -949,6 +956,9 @@ class DiagnosticEngine {
    * 提交确认题答案
    */
   submitConfirmAnswer(session, questionId, answerIndex) {
+    // 防重入：确认题已提交过就忽略后续点击
+    if (session._submitted) return null;
+    session._submitted = true;
     const question = this.questions.find(q => q.id === questionId);
     if (!question) {
       throw new Error(`Question not found: ${questionId}`);
@@ -970,12 +980,16 @@ class DiagnosticEngine {
     session.questionCount++;
 
     if (isCorrect) {
-      // 确认题答对 → 不稳
-      session.results.unstable.push({
-        topicId,
-        questionId,
-        message: '第一题答错，确认题答对，判定为不稳'
-      });
+      // 确认题答对 → 不稳；已判过薄弱/掌握则保持原判定（与共享组件口径一致）
+      const already = ['weak', 'unstable', 'mastered']
+        .some(k => session.results[k].some(r => r.topicId === topicId));
+      if (!already) {
+        session.results.unstable.push({
+          topicId,
+          questionId,
+          message: '第一题答错，确认题答对，判定为不稳'
+        });
+      }
       return { correct: true, isConfirm: true, markedAs: 'unstable' };
     } else {
       // 确认题也答错 → 薄弱
@@ -1999,7 +2013,10 @@ function startGradeDiagnostic() {
         confirmOnFail: true,
         autoBacktrack: true
     });
+    // startSession 已把目标及其直接前置入队，这里只补队列中还没有的知识点，避免同一知识点被诊断两次
+    const queuedIds = new Set(session.queue.map(item => item.topicId));
     for (const topic of diagnosticTopics) {
+        if (queuedIds.has(topic.id)) continue;
         session.queue.push({
             topicId: topic.id,
             priority: 2,
@@ -2025,11 +2042,13 @@ function loadNextQuestion() {
     selectedOption = null;
     selectedConfidence = null;
     currentHintUsed = false;
+    // 新题允许再次提交（上一题的防重入锁解除），并恢复选项点击
+    session._submitted = false;
     document.querySelectorAll('.confidence-btn').forEach(btn => btn.classList.remove('selected'));
-    const progress = (session.questionCount / session.options.maxQuestions) * 100;
+    const progress = Math.min(100, (session.questionCount / session.options.maxQuestions) * 100);
     document.getElementById('progressFill').style.width = progress + '%';
-    // 练习模式在 getNextQuestion 中已计数，诊断模式在提交后计数
-    const displayIndex = session.practiceMode ? session.questionCount : session.questionCount + 1;
+    // 计数统一为“已提交数”，显示为第 N+1 题（两种模式口径一致）
+    const displayIndex = session.questionCount + 1;
     document.getElementById('questionNumber').textContent = '第 ' + displayIndex + ' 题 / ' + (session.practiceMode ? '共' : '最多') + session.options.maxQuestions + '题';
     const topic = engine.getTopicInfo(question.topicId);
     document.getElementById('questionTopic').textContent = '知识点：' + (topic ? topic.name : question.topicId);
@@ -2051,6 +2070,7 @@ function loadNextQuestion() {
     if (fixHint) { fixHint.style.display = 'none'; fixHint.textContent = ''; }
     const optionsContainer = document.getElementById('optionsContainer');
     optionsContainer.innerHTML = '';
+    optionsContainer.style.pointerEvents = 'auto';
     question.question.options.forEach((option, index) => {
         const optionEl = document.createElement('div');
         optionEl.className = 'option';
@@ -2080,13 +2100,17 @@ function selectConfidence(confidence) {
 
 // ========== 提交答案 ==========
 function submitAnswer() {
-    if (selectedOption === null) return;
+    if (selectedOption === null || !session || session._submitted) return;
     let result;
     if (currentQuestion.type === 'confirm') {
         result = engine.submitConfirmAnswer(session, currentQuestion.question.id, selectedOption);
     } else {
         result = engine.submitAnswer(session, currentQuestion.question.id, selectedOption);
     }
+    if (!result) return;
+    // 立即锁定本题，防连点造成重复提交/重复记错题
+    document.getElementById('submitBtn').disabled = true;
+    document.getElementById('optionsContainer').style.pointerEvents = 'none';
     
     // 记录到FSRS v2（含信心校准）；看过引导提示则不算"独立作答"
     if (fsrs && currentQuestion) {
@@ -2196,6 +2220,15 @@ function showResults() {
     renderLineage(report);
     renderAdvice(report);
     renderPrereq(report);
+
+    // 今日复习队列消费入口：上一轮从“今日复习”进入时，提供连续复习通道
+    const nextReviewBtn = document.getElementById('nextReviewBtn');
+    if (reviewQueue.length > 0) {
+        nextReviewBtn.style.display = '';
+        nextReviewBtn.textContent = '🔄 复习下一个（还剩 ' + reviewQueue.length + ' 个）';
+    } else {
+        nextReviewBtn.style.display = 'none';
+    }
 }
 
 // ========== 错因标记（练习解析面板 & 结果页薄弱项） ==========
@@ -2460,8 +2493,8 @@ function showReview() {
 
 function startReview() {
     if (reviewQueue.length === 0) { appAlert('没有待复习的知识点'); return; }
-    // 复习第一个知识点
-    startDiagnostic(reviewQueue[0]);
+    // 逐个消费待复习队列，不再永远停在第一个
+    startDiagnostic(reviewQueue.shift());
 }
 
 // ========== 错题本 ==========

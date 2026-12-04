@@ -89,6 +89,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         .search-input { flex: 1; padding: 12px 15px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 16px; }
         .search-input:focus { outline: none; border-color: #667eea; }
         .btn { padding: 12px 24px; border: none; border-radius: 8px; font-size: 16px; font-weight: 500; cursor: pointer; transition: all 0.2s; }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
         .btn-primary { background: #667eea; color: white; }
         .btn-primary:hover { background: #5a67d8; }
         .btn-secondary { background: #edf2f7; color: #4a5568; }
@@ -364,6 +365,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             <div style="display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap;">
                 <button class="btn btn-success" id="retestBtn" onclick="retest()">🔄 盲区重测</button>
                 <button class="btn btn-warning" id="weakPracticeBtn" onclick="startWeakPractice()">🎯 定向练习薄弱点</button>
+                <button class="btn btn-primary" id="nextReviewBtn" onclick="startReview()" style="display:none;"></button>
                 <button class="btn btn-primary" onclick="exportResult()">📤 导出结果</button>
                 <button class="btn btn-secondary" onclick="backToEntry()">📚 重新选题</button>
             </div>
@@ -720,7 +722,10 @@ function startGradeDiagnostic() {
         confirmOnFail: true,
         autoBacktrack: true
     });
+    // startSession 已把目标及其直接前置入队，这里只补队列中还没有的知识点，避免同一知识点被诊断两次
+    const queuedIds = new Set(session.queue.map(item => item.topicId));
     for (const topic of diagnosticTopics) {
+        if (queuedIds.has(topic.id)) continue;
         session.queue.push({
             topicId: topic.id,
             priority: 2,
@@ -746,11 +751,13 @@ function loadNextQuestion() {
     selectedOption = null;
     selectedConfidence = null;
     currentHintUsed = false;
+    // 新题允许再次提交（上一题的防重入锁解除），并恢复选项点击
+    session._submitted = false;
     document.querySelectorAll('.confidence-btn').forEach(btn => btn.classList.remove('selected'));
-    const progress = (session.questionCount / session.options.maxQuestions) * 100;
+    const progress = Math.min(100, (session.questionCount / session.options.maxQuestions) * 100);
     document.getElementById('progressFill').style.width = progress + '%';
-    // 练习模式在 getNextQuestion 中已计数，诊断模式在提交后计数
-    const displayIndex = session.practiceMode ? session.questionCount : session.questionCount + 1;
+    // 计数统一为“已提交数”，显示为第 N+1 题（两种模式口径一致）
+    const displayIndex = session.questionCount + 1;
     document.getElementById('questionNumber').textContent = '第 ' + displayIndex + ' 题 / ' + (session.practiceMode ? '共' : '最多') + session.options.maxQuestions + '题';
     const topic = engine.getTopicInfo(question.topicId);
     document.getElementById('questionTopic').textContent = '知识点：' + (topic ? topic.name : question.topicId);
@@ -772,6 +779,7 @@ function loadNextQuestion() {
     if (fixHint) { fixHint.style.display = 'none'; fixHint.textContent = ''; }
     const optionsContainer = document.getElementById('optionsContainer');
     optionsContainer.innerHTML = '';
+    optionsContainer.style.pointerEvents = 'auto';
     question.question.options.forEach((option, index) => {
         const optionEl = document.createElement('div');
         optionEl.className = 'option';
@@ -801,13 +809,17 @@ function selectConfidence(confidence) {
 
 // ========== 提交答案 ==========
 function submitAnswer() {
-    if (selectedOption === null) return;
+    if (selectedOption === null || !session || session._submitted) return;
     let result;
     if (currentQuestion.type === 'confirm') {
         result = engine.submitConfirmAnswer(session, currentQuestion.question.id, selectedOption);
     } else {
         result = engine.submitAnswer(session, currentQuestion.question.id, selectedOption);
     }
+    if (!result) return;
+    // 立即锁定本题，防连点造成重复提交/重复记错题
+    document.getElementById('submitBtn').disabled = true;
+    document.getElementById('optionsContainer').style.pointerEvents = 'none';
     
     // 记录到FSRS v2（含信心校准）；看过引导提示则不算"独立作答"
     if (fsrs && currentQuestion) {
@@ -917,6 +929,15 @@ function showResults() {
     renderLineage(report);
     renderAdvice(report);
     renderPrereq(report);
+
+    // 今日复习队列消费入口：上一轮从“今日复习”进入时，提供连续复习通道
+    const nextReviewBtn = document.getElementById('nextReviewBtn');
+    if (reviewQueue.length > 0) {
+        nextReviewBtn.style.display = '';
+        nextReviewBtn.textContent = '🔄 复习下一个（还剩 ' + reviewQueue.length + ' 个）';
+    } else {
+        nextReviewBtn.style.display = 'none';
+    }
 }
 
 // ========== 错因标记（练习解析面板 & 结果页薄弱项） ==========
@@ -1181,8 +1202,8 @@ function showReview() {
 
 function startReview() {
     if (reviewQueue.length === 0) { appAlert('没有待复习的知识点'); return; }
-    // 复习第一个知识点
-    startDiagnostic(reviewQueue[0]);
+    // 逐个消费待复习队列，不再永远停在第一个
+    startDiagnostic(reviewQueue.shift());
 }
 
 // ========== 错题本 ==========
