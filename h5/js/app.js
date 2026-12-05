@@ -86,6 +86,7 @@
     // 根因回溯诊断（共享组件，cn-math-taxonomy 借鉴）
     initRootCauseDiagnosis();
     initThemeLearning();
+    initLearningProfile();
   }
 
   /**
@@ -905,6 +906,10 @@
     }
     const q = item.question;
     const p = item.progress;
+    const hints = (CNPT.rootCause && CNPT.rootCause.buildHints)
+      ? CNPT.rootCause.buildHints(q, item.topic)
+      : [];
+    let hintLevel = 0;
     body.innerHTML = `
       <div class="rcd-progress">第 ${p.answered + 1} 题 / 上限 ${p.limit} · 薄弱 ${p.weak} · 不稳 ${p.unstable}${p.advance ? ` · 进阶 ${p.advance}` : ''}</div>
       ${item.type === 'confirm' ? '<div class="rcd-confirm-tag">确认题 · 再确认一次</div>' : ''}
@@ -915,17 +920,42 @@
       <div class="practice-options">
         ${q.options.map((opt, i) => `<button class="practice-option" data-idx="${i}">${String.fromCharCode(65 + i)}. ${CNPT.utils.escapeHtml(opt)}</button>`).join('')}
       </div>
+      <div class="rcd-help">
+        ${hints.length ? '<button class="rcd-hint-btn" id="rcd-hint">💡 看提示（先别急着答）</button>' : ''}
+        <div class="rcd-hint-box" id="rcd-hint-box"></div>
+      </div>
       <div class="rcd-msg">${CNPT.utils.escapeHtml(item.message || '')}</div>
     `;
+    const hintBtn = body.querySelector('#rcd-hint');
+    if (hintBtn) {
+      hintBtn.addEventListener('click', () => {
+        hintLevel++;
+        const box = body.querySelector('#rcd-hint-box');
+        box.innerHTML = hints.slice(0, hintLevel).map((h, i) => `<div class="rcd-hint-item">${i + 1}. ${CNPT.utils.escapeHtml(h)}</div>`).join('');
+        if (hintLevel >= hints.length) hintBtn.remove();
+        else hintBtn.textContent = `💡 再看一条（${hintLevel}/${hints.length}）`;
+      });
+    }
     body.querySelectorAll('.practice-option').forEach(btn => {
       btn.addEventListener('click', () => {
         const idx = parseInt(btn.dataset.idx, 10);
+        const meta = { hintUsed: hintLevel > 0 };
         const res = item.type === 'confirm'
-          ? rcdEngine.answerConfirm(rcdSession, q.id, idx)
-          : rcdEngine.answer(rcdSession, q.id, idx);
+          ? rcdEngine.answerConfirm(rcdSession, q.id, idx, meta)
+          : rcdEngine.answer(rcdSession, q.id, idx, meta);
         btn.classList.add(res.correct ? 'po-correct' : 'po-wrong');
-        body.querySelector('.rcd-msg').textContent = res.message || '';
-        setTimeout(renderRcdQuestion, 650);
+        const msgEl = body.querySelector('.rcd-msg');
+        if (!res.correct) {
+          rcdSession.selfCheckCount++;
+          const checks = (CNPT.rootCause && CNPT.rootCause.buildSelfCheck)
+            ? CNPT.rootCause.buildSelfCheck(q, item.topic)
+            : [];
+          msgEl.innerHTML = `${CNPT.utils.escapeHtml(res.message || '')}<div class="rcd-selfcheck"><b>🔍 错在哪一步？</b>${checks.map(c => `<div class="rcd-check-item">☐ ${CNPT.utils.escapeHtml(c)}</div>`).join('')}<button class="rcd-hint-btn" id="rcd-next">继续 →</button></div>`;
+          document.getElementById('rcd-next').addEventListener('click', renderRcdQuestion);
+        } else {
+          msgEl.textContent = res.message || '';
+          setTimeout(renderRcdQuestion, 650);
+        }
       });
     });
   }
@@ -944,6 +974,7 @@
           <div><b>${s.untestedCount}</b><span>未测</span></div>
         </div>
         ${report.defectSummary && report.defectSummary.length ? `<div class="rcd-block"><h4>🧬 缺陷画像</h4>${report.defectSummary.map(d => `<div class="rcd-defect-row"><span class="rcd-defect-tag defect-${d.defectType}">${CNPT.utils.escapeHtml(d.defectLabel)}</span><span class="rcd-defect-count">${d.count} 个知识点</span></div>`).join('')}<div class="rcd-defect-tip">记忆背诵靠间隔重复，语言规则靠对比运用，概念理解回到定义，技能熟练靠限时规范练习。</div></div>` : ''}
+        ${(s.hintCount || s.selfCheckCount) ? `<div class="rcd-block"><h4>🛟 答题辅助</h4><div class="rcd-item">使用提示 ${s.hintCount} 次 · 触发分步自查 ${s.selfCheckCount} 次${s.hintCount > 0 ? '（先看提示再作答，学习效果更好）' : ''}</div></div>` : ''}
         <div class="rcd-block">
           <h4>🎯 根因盲区（优先补）</h4>
           ${report.rootCauses.length
@@ -1003,6 +1034,28 @@
 
   function closeTheme() {
     document.getElementById('theme-modal').classList.remove('mo-open');
+  }
+
+  // ==================== 学习画像（掌握/缺陷/复习/投入） ====================
+  function initLearningProfile() {
+    if (!window.CNPT || !CNPT.components.learningProfile) return;
+    document.getElementById('btn-profile')?.addEventListener('click', openProfile);
+    document.getElementById('profile-close')?.addEventListener('click', closeProfile);
+  }
+
+  function openProfile() {
+    const profile = CNPT.components.learningProfile.build('student', {
+      storage,
+      topicMap: CNPT.indices.getTopicMap(),
+      fsrs: fsrsEngine
+    });
+    document.getElementById('profile-title').textContent = '📊 学习画像';
+    document.getElementById('profile-body').innerHTML = CNPT.components.learningProfile.renderHTML(profile);
+    document.getElementById('profile-modal').classList.add('mo-open');
+  }
+
+  function closeProfile() {
+    document.getElementById('profile-modal').classList.remove('mo-open');
   }
 
   function themeStatusIcon(s) {

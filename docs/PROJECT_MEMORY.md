@@ -643,3 +643,39 @@
 - 恢复为「覆盖式」：备份中存在的字段直接写回，不做事前逐字段对比；建议先导出当前备份再恢复。
 - 难度标签依赖题目的 `difficulty` 字段；若题目无该字段则不显示标签（数据侧已 100% 覆盖）。
 - 备份文件为明文 JSON，含学习记录，未做加密；仅本地导出/导入，不上传。
+
+### 9.20 v2.7 提示模式 + 分步自查 + 预算感知排期 + 学习画像：开源/业界调研清单反哺 ✅（2026-12-05）
+
+**反哺来源**：GitHub / 开源社区 / 微信推文调研清单（详见 `docs/RESEARCH-NOTES-v2.7.md`）：
+- fsrs-rs：`ComputeParametersVersion::Fsrs7`、`CostAdrPolicy`（时间成本纳入选卡）；FSRS-7 无公开公式规范 → 只落地「预算感知」思想为可解释启发式，不自称 FSRS-7。
+- PNAS 2025（Bastani et al.）：直接给答案的 AI 辅导几乎无益，「提示而非答案」显著提升成绩 → 提示模式 + 答错自查闭环。
+- 松鼠 Ai 步骤级错因 + 探数蚁多维错题归档 → 分步自查清单。
+- 《AI 自学数学账本》式统计（首做正确率/独立答对率/信心校准/复发率）→ 学习画像面板。
+
+**落地 1：提示模式（buildHints）**
+- `root-cause-diagnosis.js` 新增 `buildHints(question, topic)`：按缺陷类型分层最多 3 条提示，首条「先审题+考点名」，不泄正确选项（测试断言）。
+- 双端答题卡新增「💡 看提示」渐进按钮；`answer/answerConfirm` 支持第 4 参 meta `{hintUsed,selfCheck}`，`_record` 计数并写入 answers 与 `statistics.hintCount/selfCheckCount`。
+- h5/student 报告页新增「🛟 答题辅助」区块。
+
+**落地 2：分步自查（buildSelfCheck）**
+- 基础 2 项 + 缺陷专项清单（技能/概念/记忆/语言/默认）；答错后渲染清单 + 「继续 →」，不再 650ms 自动跳题（答对保持自动推进），计入 selfCheckCount。
+
+**落地 3：预算感知排期**
+- `fsrs-engine.js` 新增 `estimateReviewCost / estimateNewCost / estimateReviewValue / selectReviewWithinBudget`（价值=遗忘风险 R(t,S)=(1+19/81·t/S)^-0.5 × 错误负担 × 逾期紧迫度；耗时=基础+难度+错误+逾期；按价值/耗时贪心）。
+- `buildTodayPlan` 返回 `reviewScheduled/reviewCropped/reviewTotalCostMinutes/newLearnCostMinutes`，保留 `review` 兼容字段。
+- 今日学习台 UI：标题「今日排入 X · 约 Y 分 / 到期 Z」+「⏳ 预算外顺延」分区。
+
+**落地 4：学习画像（learning-profile.js）**
+- 共享组件 build/renderHTML，聚合掌握分布、覆盖率、分学科进度、缺陷画像累计、最该补 Top N、复习元认知、投入度、最近 5 次诊断、动态建议；学生端 `#btn-profile` + H5 同构入口，样式 `.lp-*`。
+
+**验证（实测）**
+- 测试：`test-root-cause-diagnosis.mjs` 45/45 ✓；`test-budget-plan.mjs` 8/8 ✓；`test-learning-profile.mjs` 8/8 ✓；`test-fsrs-engine.mjs` 15/15 ✓；`test-data-backup.mjs` 8/8 ✓；`test-themes.mjs` 16/16 ✓（合计 100 项）。
+- 构建：`build-standalone` / `build-split-standalone` / `validate-build`（151 引用 0 问题）全 EXIT=0。
+- 浏览器实测：student 端 —— 画像面板打开且内容正确；答题卡出现「💡 看提示」并显示分层提示；末位选项答错出现记忆类自查清单 + 「继续 →」；完成诊断报告统计「使用提示 1 次 · 触发分步自查 2 次」。H5 端 —— 画像/提示/学习台预计耗时均正常。
+- 文档：DESIGN 5.9、PLAYBOOK 2.8、README、本节、反哺报告第十三节、`docs/RESEARCH-NOTES-v2.7.md`。
+
+**已知边界（诚实记录）**
+- Cost-Adr/FSRS-7 为启发式简化，非官方算法实现；系数未用真实日志标定，后续可由 `calibrate-fsrs.mjs` 数据拟合。
+- 提示文案为规则模板（非 LLM 生成），仅覆盖 6 类缺陷分支。
+- 画像建议基于阈值规则，样本量小（如校准样本 < 10）时参考意义有限，UI 已展示样本语境。
+- 分步自查只在「根因诊断」答题路径生效；随堂练习的答错反馈走原有错题本链路，未强制自查。

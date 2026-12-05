@@ -151,6 +151,50 @@ assert(report.rootCauses[0].defectType === 'skill' && report.rootCauses[0].cross
 assert(report.defectSummary.length >= 1 && report.defectSummary[0].count >= 1, '缺陷画像汇总非空');
 assert(report.remedialPath.every(p => p.defectType && p.suggestion), '补学路线每项带缺陷画像与建议');
 
+// 8) 提示模式：buildHints 分层给提示、不报答案
+const cTopic = topics[2];
+const cQ = cTopic.quizQuestions[0];
+assert(typeof window.CNPT.rootCause.buildHints === 'function', 'rootCause 暴露 buildHints');
+const hints = window.CNPT.rootCause.buildHints(cQ, cTopic);
+assert(Array.isArray(hints) && hints.length >= 1 && hints.length <= 3, '提示数量在 1~3 条之间');
+assert(hints.every(h => typeof h === 'string' && h.length > 0), '每条提示为有效字符串');
+assert(hints[0].indexOf('审题') !== -1 && hints[0].indexOf(cTopic.name) !== -1, '首条提示固定为审题+考点名');
+assert(hints.every(h => h.indexOf(cQ.options[cQ.answer]) === -1 || cQ.options[cQ.answer].length < 2), '提示不直接给出正确选项内容');
+
+// 9) 分步自查清单：按缺陷类型追加检查项
+assert(typeof window.CNPT.rootCause.buildSelfCheck === 'function', 'rootCause 暴露 buildSelfCheck');
+const checksSkill = window.CNPT.rootCause.buildSelfCheck(cQ, topics[1]);
+assert(checksSkill.length >= 3, '技能类自查清单含基础项+专项项');
+assert(checksSkill.some(c => c.indexOf('验算') !== -1 || c.indexOf('运算顺序') !== -1), '技能类清单含步骤规范检查');
+const checksLanguage = window.CNPT.rootCause.buildSelfCheck(
+  { question: '', options: ['a', 'b'], answer: 0 },
+  { id: 'L1', name: '现在完成时', subject: '英语', grade: 8, type: 'LANGUAGE', description: '' }
+);
+assert(checksLanguage.some(c => c.indexOf('时态') !== -1 || c.indexOf('单复数') !== -1), '语言类清单含时态/单复数检查');
+const checksDefault = window.CNPT.rootCause.buildSelfCheck(
+  { question: '', options: [], answer: 0 },
+  { id: 'X1', name: '未知类型点', subject: '数学', grade: 5, type: 'OTHER', description: '' }
+);
+assert(checksDefault.length >= 2 && checksDefault.some(c => c.indexOf('公式') !== -1 || c.indexOf('方法') !== -1), '默认清单含通用检查项');
+
+// 10) meta 计数：hintUsed / selfCheck 计入会话与报告，且不影响判分
+const s6 = engine.start('C', { maxQuestions: 5 });
+const i6 = engine.next(s6);
+engine.answer(s6, i6.question.id, i6.question.answer, { hintUsed: true, selfCheck: true });
+const r6 = engine.finish(s6);
+assert(r6.statistics.hintCount === 1 && r6.statistics.selfCheckCount === 1, 'meta 的提示/自查次数统计到报告');
+assert(r6.answers[0].hintUsed === true && r6.answers[0].selfCheck === true, '作答记录携带 hintUsed/selfCheck 标记');
+const s7 = engine.start('C', { maxQuestions: 5 });
+const i7 = engine.next(s7);
+const wrong = (i7.question.answer + 1) % i7.question.options.length;
+const res7 = engine.answer(s7, i7.question.id, wrong, { hintUsed: false });
+assert(res7.correct === false, '传 meta 不改变判分（答错仍为错）');
+const s8 = engine.start('C', { maxQuestions: 5 });
+const i8 = engine.next(s8);
+engine.answer(s8, i8.question.id, i8.question.answer);
+const r8 = engine.finish(s8);
+assert(r8.statistics.hintCount === 0 && r8.statistics.selfCheckCount === 0, '未使用辅助时计数为 0');
+
 console.log(`\n共 ${pass + fail} 项 · 通过 ${pass} · 失败 ${fail}`);
 if (fail) process.exitCode = 1;
 else console.log('✓ 根因回溯诊断测试全部通过');

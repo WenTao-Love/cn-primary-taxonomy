@@ -535,6 +535,75 @@
     // ---------------- 今日任务（75 分钟预算 + 边界约束） ----------------
 
     /**
+     * 单卡复习耗时估算（分钟）
+     * 启发来源：fsrs-rs 的 Cost-AdrPolicy（把"时间成本"纳入选卡）。
+     * 这里用简化可解释公式：基础耗时 + 难度系数 + 错误负担 + 逾期加成。
+     */
+    estimateReviewCost(card, topic) {
+      const diff = (topic && topic.difficulty) || 2;
+      let m = 2.5 + Math.max(0, diff - 1) * 0.4;   // 难度 1~5 → 2.5~4.1 分钟
+      if (card) {
+        m += Math.min(3, card.consecutiveWrong || 0) * 0.6;
+        const overdueDays = card.nextReview ? Math.ceil((Date.now() - card.nextReview) / DAY_MS) : 0;
+        m += Math.min(7, Math.max(0, overdueDays)) * 0.25;
+      }
+      return Math.round(m * 10) / 10;
+    }
+
+    /** 新学耗时估算（分钟）：按知识点难度给一个保守区间中值 */
+    estimateNewCost(topic) {
+      const diff = (topic && topic.difficulty) || 2;
+      return Math.round((6 + Math.max(1, diff) * 2) * 10) / 10;
+    }
+
+    /**
+     * 单卡复习价值（越大越该先复习）
+     * 遗忘风险（简化幂律保持率 R(t,S)=(1+19/81·t/S)^-0.5，与 FSRS 同族）
+     * × 错误负担（连续答错越多越紧急）× 逾期紧迫度。
+     */
+    estimateReviewValue(card) {
+      if (!card) return 1;
+      const stability = card.stability || 0;
+      const last = card.lastReview || (Date.now() - 10 * DAY_MS);
+      const elapsedDays = Math.max(0, (Date.now() - last) / DAY_MS);
+      const retrievability = stability > 0
+        ? Math.pow(1 + (19 / 81) * elapsedDays / stability, -0.5)
+        : 0.3;
+      const forgetRisk = 1 - Math.min(0.95, Math.max(0.05, retrievability));
+      const wrongBurden = 1 + Math.min(3, card.consecutiveWrong || 0) * 0.5;
+      const overdueDays = card.nextReview ? Math.max(0, Math.ceil((Date.now() - card.nextReview) / DAY_MS)) : 0;
+      const urgency = 1 + Math.min(14, overdueDays) * 0.15;
+      return Math.round(forgetRisk * wrongBurden * urgency * 100) / 100;
+    }
+
+    /**
+     * 在复习预算内贪心选卡（价值/耗时比优先），返回排入与顺延两组。
+     * @returns {{selected: Array, cropped: Array, totalCost: number}}
+     */
+    selectReviewWithinBudget(ids, topicMap, budgetMinutes) {
+      const items = ids.map(id => {
+        const topic = (topicMap && topicMap.get(id)) || {};
+        const cost = this.estimateReviewCost(this.cards[id], topic);
+        const value = this.estimateReviewValue(this.cards[id]);
+        return { id, cost, value, priority: value / Math.max(cost, 0.1) };
+      }).sort((a, b) => b.priority - a.priority);
+
+      const selected = [];
+      let total = 0;
+      for (const it of items) {
+        if (total + it.cost <= budgetMinutes) { selected.push(it); total += it.cost; }
+      }
+      // 预算不够一张卡时至少排最优先的一张（避免完全无任务可做）
+      if (!selected.length && items.length && budgetMinutes > 0) {
+        selected.push(items[0]);
+        total = items[0].cost;
+      }
+      const selIds = new Set(selected.map(s => s.id));
+      const cropped = items.filter(i => !selIds.has(i.id));
+      return { selected, cropped, totalCost: Math.round(total * 10) / 10 };
+    }
+
+    /**
      * 生成今日学习任务
      * @param {object} cfg
      * @param {Map} cfg.topicMap   知识点索引（CNPT.indices.getTopicMap()）
@@ -586,6 +655,17 @@
       const remaining = Math.max(0, budget.DAILY_MINUTES - usedReview - usedNew);
       const reviewRemaining = Math.max(0, reviewMinutes - usedReview);
 
+      // 预算感知选卡：在 reviewRemaining 内按「价值/耗时」贪心排入，其余顺延
+      const sched = this.selectReviewWithinBudget(
+        reviewIds.slice(0, maxReview),
+        topicMap,
+        reviewRemaining
+      );
+      const withMeta = (it) => Object.assign({}, topicMap.get(it.id) || { id: it.id, name: it.id }, { _cost: it.cost, _value: it.value });
+      const reviewScheduled = sched.selected.map(withMeta);
+      const reviewCropped = sched.cropped.map(withMeta);
+      const newLearnCostMinutes = Math.round(newLearn.reduce((sum, t) => sum + this.estimateNewCost(t), 0) * 10) / 10;
+
       return {
         dateKey: window.CNPT.utils.localDateKey(),
         budgetMinutes: budget.DAILY_MINUTES,
@@ -597,12 +677,16 @@
         reviewRemainingMinutes: reviewRemaining,
         reviewBudgetCapped: usedReview >= reviewMinutes,   // 复习封顶一半预算
         review,
+        reviewScheduled,
+        reviewCropped,
+        reviewTotalCostMinutes: sched.totalCost,
+        newLearnCostMinutes,
         newLearn,
         blocked,
         hasDue: review.length > 0,
-        summary: review.length
-          ? `今天先复习 ${review.length} 个到期的知识点，再学新的。`
-          : `今天没有到期复习，可以直接学新知识点。`
+        summary: reviewScheduled.length
+          ? `今天先复习 ${reviewScheduled.length} 个到期的知识点（约 ${sched.totalCost} 分钟），再学新的。`
+          : (review.length ? '复习预算已用完，到期的知识点顺延到明天。' : '今天没有到期复习，可以直接学新知识点。')
       };
     }
 

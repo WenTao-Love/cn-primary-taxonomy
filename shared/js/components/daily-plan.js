@@ -128,7 +128,7 @@
         <span class="dp-dot" style="background:${color}"></span>
         <div class="dp-info">
           <div class="dp-name">${window.CNPT.utils.escapeHtml(t.name)}</div>
-          <div class="dp-meta">${window.CNPT.utils.escapeHtml(t.subject)} · ${t.grade}年级${t.term || ''}</div>
+          <div class="dp-meta">${window.CNPT.utils.escapeHtml(t.subject)} · ${t.grade}年级${t.term || ''}${t._cost ? ` · 约 ${t._cost} 分` : ''}</div>
         </div>
         <span class="dp-badge dp-badge-${kind}">${kind === 'review' ? '复习' : '新学'}</span>
       </div>`;
@@ -171,10 +171,16 @@
       </div>
 
       <div class="dp-section">
-        <h4 class="dp-h">🔁 先复习（到期 ${plan.review.length}）</h4>
-        ${plan.review.length ? plan.review.map(t => topicRow(t, 'review')).join('') :
-          '<div class="dp-empty">今天没有到期的复习任务，可以直接学新知识点 👏</div>'}
+        <h4 class="dp-h">🔁 先复习（今日排入 ${plan.reviewScheduled.length}${plan.reviewTotalCostMinutes ? ` · 约 ${plan.reviewTotalCostMinutes} 分` : ''} / 到期 ${plan.review.length}）</h4>
+        ${plan.reviewScheduled.length ? plan.reviewScheduled.map(t => topicRow(t, 'review')).join('') :
+          '<div class="dp-empty">' + (plan.review.length ? '复习预算已用完，到期任务顺延到明天。' : '今天没有到期的复习任务，可以直接学新知识点 👏') + '</div>'}
       </div>
+
+      ${plan.reviewCropped && plan.reviewCropped.length ? `
+        <div class="dp-section">
+          <h4 class="dp-h">⏳ 预算外顺延（${plan.reviewCropped.length} 个 · 明天优先）</h4>
+          ${plan.reviewCropped.map(t => topicRow(t, 'review')).join('')}
+        </div>` : ''}
 
       ${dueRetests.length ? `
         <div class="dp-section">
@@ -205,7 +211,7 @@
         </div>` : ''}
 
       <div class="dp-section">
-        <h4 class="dp-h">📘 再学新（可学 ${plan.newLearn.length}）</h4>
+        <h4 class="dp-h">📘 再学新（可学 ${plan.newLearn.length}${plan.newLearnCostMinutes ? ` · 约 ${plan.newLearnCostMinutes} 分` : ''}）</h4>
         ${plan.newLearn.length ? plan.newLearn.map(t => topicRow(t, 'new')).join('') : '<div class="dp-empty">暂无可学的新知识点</div>'}
       </div>
 

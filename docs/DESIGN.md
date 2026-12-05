@@ -566,6 +566,43 @@ function celebrateStar() {
 - **端侧**：根因诊断答题卡在主题行前显示 `难度 · 基础/中等/拔高` 标签（`.rcd-diff-tag diff-basic|diff-medium|diff-hard`，h5 与 student 双端）；难度名映射复用 `CNPT.rootCause.DIFFICULTY_NAMES`。
 - **审计**：`scripts/audit-question-difficulty.mjs` 统计诊断题 / 随堂题难度覆盖与分布，输出 `reports/question-difficulty-audit.json`，全部标注且无未知值时退出码 0。
 
+## 五点九、提示模式 · 分步自查 · 预算感知排期 · 学习画像（v2.7）
+
+> 反哺来源：开源/业界调研清单（fsrs-rs FSRS-7/Cost-Adr、PNAS 2025「提示而非答案」实验、松鼠 Ai 步骤级错因、探数蚁多维错题归档、AI 自学数学账本式学习统计）。详细调研与接入点见 `docs/RESEARCH-NOTES-v2.7.md`。
+
+### 5.9.1 提示模式（`buildHints`）
+
+- **依据**：直接给答案的 AI 辅导对成绩几乎无益；分层提示（不报答案）显著提升学习效果（Bastani et al., PNAS 2025）。
+- **实现**：`shared/js/components/root-cause-diagnosis.js` 新增独立函数 `buildHints(question, topic)`——按 `classifyDefect(topic).defectType` 分层生成最多 3 条提示：首条固定「先审题 + 考点名」，其余按 memory/language/concept/skill/meta/representation 分支；**不给出正确选项内容**（有测试断言）。
+- **端侧**：h5 与 student 答题卡在选项下方渲染 `💡 看提示（先别急着答）` 按钮，点击渐进显示（`hintLevel` 计数，按钮文案变为「再看一条（n/3）」）；作答时经 `answer(session, qid, idx, { hintUsed })` 记录 `hintUsed=true`（引擎 `_record` 累加 `session.hintCount` 并写入每条 answer 与 `statistics.hintCount`）。
+- **测试**：`test-root-cause-diagnosis.mjs` 45 项（新增 14 项覆盖提示数量/不泄答案/计数/不影响判分）。
+
+### 5.9.2 分步自查清单（`buildSelfCheck`）
+
+- **依据**：把错题从「题目+答案」升级为「错在哪一步」（松鼠 Ai / 探数蚁）。
+- **实现**：`buildSelfCheck(question, topic)` 返回基础 2 项 + 缺陷专项：技能类含「列式/运算顺序/符号/单位格式/代入验证」，概念类含「定义性质/一句话解释/对照选项」，记忆类含「准确再现/换语境」，语言类含「主干/时态语态单复数/代入通顺」。
+- **闭环改动**：答错后不再 650ms 自动跳题——改为渲染自查清单 + 「继续 →」按钮（`selfCheckCount++`，学生主动确认后才进入下一题）；答对保持原自动推进。报告页新增「🛟 答题辅助」区块展示提示/自查次数。
+- **导出**：`hintCount/selfCheckCount` 随报告 JSON 导出（data-export v2.0），备份往返保持一致。
+
+### 5.9.3 预算感知排期（fsrs-rs Cost-Adr 启发）
+
+- **依据**：fsrs-rs 的 `CostAdrPolicy` 将「每张卡的复习时间成本」纳入选卡，在每日时间预算内最大化记忆收益（FSRS-7 无公开公式规范，本项目落地为可解释启发式，代码注释已注明，不自称实现 FSRS-7）。
+- **实现**：`fsrs-engine.js` 新增
+  - `estimateReviewCost(card, topic)`：基础耗时 + 难度系数 + 错误负担 + 逾期加成（分钟，上限约 12）；
+  - `estimateNewCost(topic)`：新学保守中值；
+  - `estimateReviewValue(card)`：遗忘风险（简化幂律保持率 `R(t,S)=(1+19/81·t/S)^-0.5`，与 FSRS 同族）× 错误负担 × 逾期紧迫度；
+  - `selectReviewWithinBudget(ids, topicMap, budgetMinutes)`：按「价值/耗时」贪心选卡，超预算者顺延。
+- **集成**：`buildTodayPlan` 在 `reviewRemainingMinutes`（37 分钟封顶的一半预算 − 今日已用）内选卡，返回 `reviewScheduled`（带 `_cost/_value`）/ `reviewCropped` / `reviewTotalCostMinutes` / `newLearnCostMinutes`，`summary` 相应改写；保留原 `review` 字段向后兼容。
+- **UI**：今日学习台标题显示「今日排入 X · 约 Y 分 / 到期 Z」，新增「⏳ 预算外顺延」分区，新学区显示预计耗时。
+- **测试**：`scripts/test-budget-plan.mjs` 8 项（估算单调性、贪心不超预算、预算 0、保底一张、耗尽裁剪、封顶顺延）。
+
+### 5.9.4 学习画像（`learning-profile.js`）
+
+- **定位**：把散落在 storage / FSRS / rcd-history 的学习信号聚合成一个可执行的画像面板（学生端 `#btn-profile`，h5 同构）。
+- **聚合维度**：掌握分布（mastered/learning + 最近报告的 weak/unstable/untested）、图谱覆盖率、分学科进度、缺陷画像累计、当前最该补 Top N（带跨学段标注）、复习与元认知（首做正确率 / 独立答对率 / 信心校准 / 30 天复发率 / 到期卡片）、投入度（连续天数 / 今日分钟 / 星星）、最近 5 次诊断（含提示/自查次数）、可执行建议（按信号动态生成）。
+- **形态**：共享组件 `CNPT.components.learningProfile.build(role, {storage, topicMap, fsrs})` + `renderHTML(profile)`，纯只读 localStorage；弹层样式 `.lp-*` 双端一致。
+- **测试**：`scripts/test-learning-profile.mjs` 8 项（空数据兜底、统计正确性、缺陷排序、建议触发、HTML 转义）。
+
 ## 六、后续路线图
 
 - **v0.8.x**：把当前"主干映射版"继续加密为教材章节级 / 课时级 / 题型级颗粒度，并推广到更多非主科；同时把外部资源接入升级为逐单元精选题单、资源组键、资源ID和外部作品ID直链治理，并用缓存/停布局/卸载清理/旧 zoom 与 simulation 回收/隐藏态整图休眠/`requestAnimationFrame` tick 节流/布局结束主动释放实例引用等手段持续压低页面常驻负载；把年级/学科/版本筛选改造为右侧边栏可搜索的多选下拉式交互，并将知识点搜索与图谱状态提示也收拢进右侧；继续把标题、副标题、统计概览也移入右侧工作台，并为多选下拉增加"全选 / 反选 / 清空"，同时允许右侧整栏展开 / 折叠，以兼顾筛选效率与主图谱展示空间；继续把图谱解释层从"工程可读"往"家长可读"收敛，新增右侧阅读指引、节点级"先补什么 / 建议补什么 / 学稳后带动什么"摘要，以及面向家长的 Bot 结果结构，尽量把 DAG 关系翻译成可执行的辅导动作

@@ -136,6 +136,8 @@
         },
         status: 'running',
         questionCount: 0,
+        hintCount: 0,
+        selfCheckCount: 0,
         answers: [],
         results: { weak: [], unstable: [], untested: [], mastered: [] },
         currentTopicId: null,
@@ -270,7 +272,8 @@
 
       const isCorrect = answerIndex === q.answer;
       const topicId = q.topicId;
-      this._record(session, q, answerIndex, isCorrect, false);
+      const meta = (arguments[3] && typeof arguments[3] === 'object') ? arguments[3] : {};
+      this._record(session, q, answerIndex, isCorrect, false, meta);
       this._adjustDifficulty(session, isCorrect);
 
       if (isCorrect) {
@@ -316,7 +319,8 @@
       if (!q) return { correct: false, message: '题目不存在' };
       const isCorrect = answerIndex === q.answer;
       const topicId = q.topicId;
-      this._record(session, q, answerIndex, isCorrect, true);
+      const meta = (arguments[3] && typeof arguments[3] === 'object') ? arguments[3] : {};
+      this._record(session, q, answerIndex, isCorrect, true, meta);
 
       if (isCorrect) {
         this._pushUnstable(session, topicId, '第一题答错、确认题答对 → 不稳（不继续回溯）');
@@ -333,8 +337,14 @@
       return questions.find(q => q.id === questionId) || null;
     }
 
-    _record(session, q, answerIndex, isCorrect, isConfirm) {
+    _record(session, q, answerIndex, isCorrect, isConfirm, meta) {
+      if (meta && typeof meta === 'object') {
+        if (meta.hintUsed) session.hintCount++;
+        if (meta.selfCheck) session.selfCheckCount++;
+      }
       session.answers.push({
+        hintUsed: !!(meta && meta.hintUsed),
+        selfCheck: !!(meta && meta.selfCheck),
         questionId: q.id,
         topicId: q.topicId,
         difficulty: q.difficulty,
@@ -484,7 +494,9 @@
           untestedCount: untested.length,
           masteredCount: mastered.length,
           rootCauseCount: rootCauses.length,
-          advanceCount: session.advanceAdded
+          advanceCount: session.advanceAdded,
+          hintCount: session.hintCount,
+          selfCheckCount: session.selfCheckCount
         },
         rootCauses,
         weak,
@@ -779,6 +791,61 @@
     }
   }
 
+  /**
+   * 提示模式（借鉴 Bastani et al. 2025 PNAS：给提示而非答案）：
+   * 按缺陷类型生成分层提示，最多 3 条，只给方向/步骤，不直接报答案。
+   */
+  function buildHints(question, topic) {
+    const t = topic || {};
+    const name = t.name || '';
+    const defect = new RootCauseDiagnosis('student').classifyDefect(t);
+    const hints = [];
+    hints.push(`先审题：这道题在问什么？已知条件有哪些？（考点：${name}）`);
+    if (defect.defectType === 'memory') {
+      hints.push('考记忆再现：先回忆相关字词/符号/术语的准确形式，再对照选项。');
+      hints.push('联想一个例子或口诀帮助回忆，不要急着猜。');
+    } else if (defect.defectType === 'language') {
+      hints.push('先判断考点：时态 / 语法 / 句型 / 词形？把句子主干划出来。');
+      hints.push('把选项逐一代入读一遍，看是否通顺、是否符合规则。');
+    } else if (defect.defectType === 'concept') {
+      hints.push('回到定义：这个概念表示什么？它的意义、性质或特征是什么？');
+      hints.push('举一个最简单的例子，把抽象概念具体化后再对照选项。');
+    } else if (defect.defectType === 'skill') {
+      hints.push('按规范步骤来：先写已知，再列式 / 列方程，注意运算顺序与符号。');
+      hints.push('算完验算一遍：代入原题检查单位、符号与结果是否合理。');
+    } else if (defect.defectType === 'meta' || defect.defectType === 'representation') {
+      hints.push('把问题拆解成小步，一步只解决一个问题；在图形、符号、语言之间转换表征。');
+      hints.push('联想相似题型的解法，套用同样的思路再核对条件差异。');
+    } else {
+      hints.push('先拆解问题：把大题拆成小步，一步只解决一个问题。');
+      hints.push('联想相似题型的解法，套用同样的思路。');
+    }
+    return hints.slice(0, 3);
+  }
+
+  /**
+   * 分步自查清单（借鉴松鼠 Ai 步骤级错因 / 探数蚁多维错题归档）：
+   * 答错后展示，帮助学生定位「错在哪一步」，不直接给答案。
+   */
+  function buildSelfCheck(question, topic) {
+    const t = topic || {};
+    const defect = new RootCauseDiagnosis('student').classifyDefect(t);
+    const base = ['题目要求读懂了吗？圈出关键词', '已知条件都找到了吗？'];
+    if (defect.defectType === 'skill') {
+      return [...base, '列式 / 方程列对了吗？运算顺序对吗？', '计算过程有抄错、符号错吗？', '单位、近似值、格式符合要求吗？', '结果代入原题验证过吗？'];
+    }
+    if (defect.defectType === 'concept') {
+      return [...base, '相关定义 / 性质回忆起来了吗？', '能用一句话说出它是什么意思吗？', '选项中哪个描述与定义一致？'];
+    }
+    if (defect.defectType === 'memory') {
+      return [...base, '记忆内容能准确再现吗（字形 / 拼写 / 符号）？', '能换个语境用它吗？'];
+    }
+    if (defect.defectType === 'language') {
+      return [...base, '句子主干（主谓宾）找对了吗？', '时态 / 语态 / 单复数一致吗？', '代入选项读一遍通顺吗？'];
+    }
+    return [...base, '解题的第一步是什么？', '套用的方法 / 公式用对了吗？', '最后一步检查了吗？'];
+  }
+
   window.CNPT = window.CNPT || {};
   window.CNPT.rootCause = {
     create(role) {
@@ -787,6 +854,8 @@
       return _instances[key];
     },
     VERSION,
-    DIFFICULTY_NAMES
+    DIFFICULTY_NAMES,
+    buildHints,
+    buildSelfCheck
   };
 })();

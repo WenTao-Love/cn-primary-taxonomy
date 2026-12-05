@@ -125,6 +125,26 @@ node scripts/audit-question-difficulty.mjs   # 诊断题难度覆盖审计（735
 3. 恢复只写备份中存在的字段（缺失字段不覆盖）；兼容 v1.0 备份（`userData`/`compliance`/设置）。
 4. 难度标签：根因诊断答题卡 `.rcd-diff-tag diff-basic|diff-medium|diff-hard`，映射取 `CNPT.rootCause.DIFFICULTY_NAMES`。
 
+## 2.8 提示模式 · 分步自查 · 预算排期 · 学习画像（v2.7）
+
+> 组件：`root-cause-diagnosis.js`（buildHints/buildSelfCheck）、`fsrs-engine.js`（预算感知选卡）、`learning-profile.js`（画像）；调研笔记：`docs/RESEARCH-NOTES-v2.7.md`。
+
+**跑回归测试**
+
+```bash
+node scripts/test-root-cause-diagnosis.mjs   # 45 项（新增提示/自查/计数）
+node scripts/test-budget-plan.mjs            # 8 项（估算/贪心/裁剪/封顶）
+node scripts/test-learning-profile.mjs       # 8 项（聚合/建议/转义）
+```
+
+**端侧使用**
+
+1. **提示**：答题卡下方「💡 看提示」渐进显示（最多 3 条），用于「先看提示再作答」；使用计入 `hintCount`。
+2. **自查**：答错后展示步骤级清单 + 「继续 →」，主动确认才进入下一题；计入 `selfCheckCount`；报告「🛟 答题辅助」可见两次数。
+3. **今日学习台**：标题显示「今日排入 X · 约 Y 分 / 到期 Z」，超预算复习进入「⏳ 预算外顺延」分区，不丢失、可明天再做。
+4. **学习画像**：学生端 / H5 点击「📊 我的学习画像」查看掌握分布、缺陷画像、最该补、复习元认知与建议（只读 localStorage）。
+5. 修改时保持既有向后兼容字段（`review`、原统计键），不要删除旧的自动跳题路径（答对仍自动推进）。
+
 ## 2.6.1 主题研修相关任务（v2.4）
 
 > 组件：`shared/js/components/theme-learning.js`；数据：`data/themes.json`；测试：`scripts/test-themes.mjs`。

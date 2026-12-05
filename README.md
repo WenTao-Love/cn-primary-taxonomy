@@ -18,8 +18,9 @@
 - 📝 **交互式练习**：选择题、判断题、填空题，即时判分
 - 📱 **多端适配**：PC网页 + H5移动端，家长/学生/教师多角色版本
 
-## 当前版本 v2.6-Backup-Difficulty
+## 当前版本 v2.7-Hints-Budget-Profile
 
+> **v2.7 新增（开源/业界调研清单反哺）**：**提示模式**（「提示而非答案」——分层提示最多 3 条、不报答案，计入 hintCount）+ **分步自查清单**（答错后先定位「错在哪一步」再继续，计入 selfCheckCount；报告展示「答题辅助」）+ **预算感知排期**（借鉴 fsrs-rs Cost-Adr：复习耗时/价值估算，在 37 分钟封顶预算内贪心选卡，超预算顺延到「⏳ 预算外顺延」分区；FSRS-7 无公开公式规范，为可解释启发式）+ **学习画像**（掌握分布 / 缺陷画像累计 / 最该补 / 首做正确率 / 信心校准 / 复发率 / 连续天数，学生端与 H5「📊 我的学习画像」）。测试：`test-root-cause-diagnosis.mjs` 45 项 + `test-budget-plan.mjs` 8 项 + `test-learning-profile.mjs` 8 项。调研笔记见 [docs/RESEARCH-NOTES-v2.7.md](docs/RESEARCH-NOTES-v2.7.md)，详见 [docs/PROJECT_MEMORY.md](docs/PROJECT_MEMORY.md) 第 9.20 节。
 > **v2.6 新增（AI 初中数学助手文章反哺）**：**数据备份与恢复**（按分角色存储收集掌握/错题/FSRS/台账/诊断/历史，导出 JSON v2.0，可从备份恢复，兼容 v1.0；三端「📦 数据备份」入口）+ **题目难易程度标注**（诊断题 100% 标注，答题卡显示「难度 · 基础/中等/拔高」）+ 难度覆盖审计脚本。测试：`scripts/test-data-backup.mjs`（8 项）+ `scripts/audit-question-difficulty.mjs`。详见 [docs/PROJECT_MEMORY.md](docs/PROJECT_MEMORY.md) 第 9.19 节。
 > **v2.5 新增（cn-math-taxonomy 文章反哺）**：**进阶综合题**（答对后沿后继边向上出更综合的下游应用，限量 2 道）+ **缺陷画像**（记忆背诵/语言规则/概念理解/技能熟练/方法策略…+ 针对性建议）+ **跨学段回溯标注**（⏪跨年级）；两端 UI 与回归测试（31 项）同步。详见 [docs/PROJECT_MEMORY.md](docs/PROJECT_MEMORY.md) 第 9.18 节。
 > **v2.4 新增（边界改进）**：FSRS-6 影子运行闭环（浏览器内核 + 引擎影子记录 + `evaluate-fsrs-v6 --logs` 消费，只观察不改排期）+ 可解释边 curated 人工精修层（覆盖表 + 校验 + 首批 6 条）+ 孤儿诊断题保守处置（审计脚本 + 人工确认映射，189→182 个）。详见 [docs/PROJECT_MEMORY.md](docs/PROJECT_MEMORY.md) 第 9.17 节与 [docs/开源项目借鉴反哺报告-第四批.md](docs/开源项目借鉴反哺报告-第四批.md) 第十节。
@@ -646,6 +647,7 @@ data-loader 自动选择最优加载方式：
 - **v2.2**：✅ FSRS-4 内核 + 图谱学科聚合视图 + 依赖质量评测 —— 借鉴开源业界（FSRS/K12-KGraph 等）反哺
 - **v2.3**：✅ 根因回溯诊断（共享组件 + 学生端/H5 双端 + 诊断题注入 + 回归测试）—— 借鉴 cn-math-taxonomy 反哺
 - **v2.3**：✅ 诊断离线评测 + 可解释边与反向链接 + 交互模型升级 + FSRS-6 评估 —— 借鉴 pyBKT/pyKT/Manim/fsrs-rs 等反哺
+- **v2.7-Hints-Budget-Profile**：✅ 提示模式（不报答案的分层提示）+ 答错分步自查清单 + 预算感知排期（Cost-Adr 启发，超时顺延）+ 学习画像面板 —— 开源/业界调研清单反哺
 - **v2.6-Backup-Difficulty**：✅ 数据备份与恢复（v2.0 分角色收集 + 恢复兼容 v1.0）+ 题目难易程度标注（答题卡难度标签 + 覆盖审计）—— AI 初中数学助手文章反哺
 - **v2.5-Advance-Defect**：✅ 进阶综合题（答对向上出题）+ 缺陷画像（概念/记忆/语言/技能…）+ 跨学段回溯标注 —— cn-math-taxonomy 文章反哺
 - **v2.4-Shadow-Curated**：✅ FSRS-6 影子运行闭环（只观察不改排期）+ 可解释边 curated 人工精修层 + 孤儿诊断题保守处置 —— 边界改进落地
