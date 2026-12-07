@@ -1,7 +1,7 @@
 # PROVENANCE · 上游来源与授权声明
 
 > 本文件记录 `cn-primary-taxonomy`（CN-Primary-Taxonomy）的上游数据来源、授权条款与署名要求。
-> 最后更新：2026-11-17。
+> 最后更新：2026-12-07。
 
 ## 1. 上游数据来源
 
@@ -60,6 +60,25 @@
   - 用途：FSRS-6 官方公式与 17→21 参数迁移规则。
   - 落地：`scripts/evaluate-fsrs-v6.mjs` 按公开公式自研实现，**未引入其代码**；线上引擎仍FSRS-4，未切换。
 
+### 1.5 汉字笔顺能力（v2.8，2026-12-07）
+
+- **chanind/hanzi-writer v3.7.3**（[GitHub](https://github.com/chanind/hanzi-writer)，**MIT**）
+  - 用途：SVG 笔顺动画 + 描红跟写判定的渲染库。
+  - 落地：已 vendor 到 `shared/vendor/hanzi-writer.min.js`（本地加载，无 CDN 依赖）；许可文本 `shared/vendor/licenses/HANZI-WRITER-MIT.txt`。
+- **chanind/hanzi-writer-data v2.0.1**（[GitHub](https://github.com/chanind/hanzi-writer-data)，数据派生自 Make me a Hanzi / Arphic PL 字体，**Arphic Public License**）
+  - 用途：字形数据（每字 `strokes` + `medians`）。
+  - 落地：**仅收录 77 个汉字**（覆盖 9 个语文知识点），逐字原样复制未改动，存于 `data/vendor/hanzi-writer-data/`；授权文本 `shared/vendor/licenses/ARPHICPL.TXT`。
+  - 说明：Arphic PL 允许在保留许可文本的前提下原样再分发；该数据与本项目 MIT 代码层为分离的聚合关系，代码层不受其条款约束。
+- 借鉴而非复制的来源：`skishore/makemeahanzi`（字形数据方法与 IDS 分解思路）、hanzi-writer 的交互范式（目标轮廓 / 逐笔动画 / 描红测验）。
+- 组件：`shared/js/components/hanzi-stroke.js`（零额外依赖封装）；用字映射 `data/hanzi-model-map.json`（由 `scripts/add-hanzi-model-refs.mjs` 物化到 `topics.modelRef/modelChars`）。
+
+### 1.6 无障碍扫描能力（v2.9，2026-12-07）
+
+- **deque-labs/axe-core v4.14.1**（[GitHub](https://github.com/dequelabs/axe-core)，**MPL-2.0**）
+  - 用途：`scripts/a11y-smoke.mjs` 在 Node + jsdom 中对四个关键页面做静态无障碍冒烟扫描（wcag2a/2aa/21a/21aa 标签集）。
+  - 落地：已 vendor 到 `shared/vendor/axe.min.js`（仅作为扫描库本体随仓库保存，不在浏览器运行时加载）；许可文本 `shared/vendor/licenses/AXE-CORE-MPL-2.0.txt`。
+  - 说明：MPL-2.0 为文件级弱著佐权，axe-core 以独立文件原样再分发并附许可文本，本项目自研代码不受其条款影响。
+
 ## 2. 授权条款（多层）
 
 Marble Skill Taxonomy 为**多授权层**结构，本项目遵循如下口径：
@@ -69,6 +88,9 @@ Marble Skill Taxonomy 为**多授权层**结构，本项目遵循如下口径：
 | 数据库层 | 图谱结构、id、topic↔topic 与 topic↔standard 关系 | **ODbL 1.0** | 研究与商用免费；须署名；衍生数据库须保持开放 |
 | 文本内容层 | Marble 撰写的描述、证据、原因等文字 | **CC BY-SA 4.0** | 须署名、相同方式共享 |
 | 课标原文层 | curriculum-standards 中第三方框架原文 | 遵循各自上游许可 | 本项目仅引用编码与关键术语 |
+| vendor 渲染库层 | hanzi-writer（v3.7.3） | **MIT** | 保留版权与许可文本（已入库） |
+| 扫描工具层 | axe-core（v4.14.1） | **MPL-2.0** | 保留许可文本（已入库），不参与浏览器运行时 |
+| 字形数据层 | hanzi-writer-data 子集（77 字） | **Arphic Public License** | 保留 ARPHICPL.TXT，不得声称为自研字形 |
 | 本项目代码层 | 本项目全部代码、脚本、前端 | **MIT** | 保留版权声明 |
 
 ### 2.1 ODbL 关键澄清（摘自上游说明）

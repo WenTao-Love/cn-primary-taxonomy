@@ -5,10 +5,15 @@
  *
  * 借鉴：
  *   - CAHLR/pyBKT：贝叶斯知识追踪（BKT）的 EM 参数学习与后验更新口径
+ *     （pyBKT/fit/EM_fit.py、M_step.py、predict_onestep.py，MIT）
  *     https://github.com/CAHLR/pyBKT
  *   - pyKT：知识追踪模型的统一基准与「序列 -> 掌握概率」评测口径
  *     https://github.com/pykt-team/pykt-toolkit
  *   - DeepTutor：把「掌握概率」与「形成性评估」放在同一闭环里校准
+ *
+ * BKT 核心实现见 ./bkt-core.mjs（时间对齐、软计数分母均按 pyBKT 口径）。
+ * 口径校验（暴力枚举对照 + 真值复原 + 新旧实现对照）：
+ *   node scripts/verify-bkt-em.mjs
  *
  * 本项目现状：
  *   - diagnostic-engine.js 采用「已掌握/学习中/未开始」三态 + 全量先修回溯，
@@ -132,92 +137,8 @@ const indices = {
 };
 const engine = new DiagnosticEngine({ topics: topicsJson, deps: depsJson }, indices);
 
-// ---------- BKT（标准单知识点模型 + EM） ----------
-// 状态: L ∈ {0,1}；参数 pInit, pLearn, pGuess, pSlip
-function bktForwardBackward(seq, p) {
-  const T = seq.length;
-  const alpha = new Array(T + 1).fill(0).map(() => [0, 0]);
-  const beta = new Array(T + 1).fill(0).map(() => [1, 1]);
-  alpha[0][1] = p.pInit; alpha[0][0] = 1 - p.pInit;
-  for (let t = 1; t <= T; t++) {
-    const o = seq[t - 1];
-    for (const l of [0, 1]) {
-      const prev1 = alpha[t - 1][1] * (l === 1 ? (1 - p.pLearn) : p.pLearn);
-      const prev0 = alpha[t - 1][0] * (l === 1 ? p.pLearn : (1 - p.pLearn));
-      const emit = l === 1 ? (o ? 1 - p.pSlip : p.pSlip) : (o ? p.pGuess : 1 - p.pGuess);
-      alpha[t][l] = (prev1 + prev0) * emit;
-    }
-  }
-  for (let t = T - 1; t >= 0; t--) {
-    const o = seq[t]; // observation at t+1
-    for (const l of [0, 1]) {
-      let s = 0;
-      for (const nl of [0, 1]) {
-        const trans = l === 1 ? (nl === 1 ? (1 - p.pLearn) : p.pLearn) : (nl === 1 ? p.pLearn : (1 - p.pLearn));
-        const emit = nl === 1 ? (o ? 1 - p.pSlip : p.pSlip) : (o ? p.pGuess : 1 - p.pGuess);
-        s += trans * emit * beta[t + 1][nl];
-      }
-      beta[t][l] = s;
-    }
-  }
-  return { alpha, beta };
-}
-
-function bktPosterior(seq, p) {
-  let l1 = p.pInit;
-  for (const o of seq) {
-    const emit = o ? (l1 * (1 - p.pSlip) + (1 - l1) * p.pGuess) : (l1 * p.pSlip + (1 - l1) * (1 - p.pGuess));
-    const pred = l1 * (1 - p.pLearn) + (1 - l1) * p.pLearn;
-    const like = o ? (pred * (1 - p.pSlip)) : (pred * p.pSlip);
-    l1 = emit > 0 ? clamp(like / emit, 0, 1) : 0;
-  }
-  return l1;
-}
-
-function fitBKT(sequences, iters = 30) {
-  // 初始值（社区常用初值）
-  let p = { pInit: 0.3, pLearn: 0.1, pGuess: 0.2, pSlip: 0.1 };
-  const eps = 1e-9;
-  for (let it = 0; it < iters; it++) {
-    let sInit = 0, nInit = 0;
-    let sLearn = 0, nLearn = 0;
-    let sGuess = 0, nGuess = 0;
-    let sSlip = 0, nSlip = 0;
-    for (const seq of sequences) {
-      if (!seq.length) continue;
-      const { alpha, beta } = bktForwardBackward(seq, p);
-      const scale = alpha[seq.length][0] + alpha[seq.length][1] + eps;
-      // gamma_t = P(L_t | obs)
-      let prevGamma1 = alpha[0][1] / (alpha[0][0] + alpha[0][1] + eps);
-      // t=0 初始状态统计
-      sInit += prevGamma1; nInit += 1;
-      for (let t = 1; t <= seq.length; t++) {
-        const o = seq[t - 1];
-        const g1 = alpha[t][1] * beta[t][1] / (scale + eps);
-        const g0 = 1 - g1;
-        // 转移统计：P(L_{t-1}=1, L_t=1)
-        const trans11 = alpha[t - 1][1] * (1 - p.pLearn) * (o ? (1 - p.pSlip) : p.pSlip) * beta[t][1] / (scale + eps);
-        sLearn += trans11; nLearn += 1;
-        // 发射统计
-        if (o) { sGuess += g0; nGuess += 1; }
-        else { sSlip += g1; nSlip += 1; }
-        prevGamma1 = g1;
-      }
-    }
-    const next = {
-      pInit: nInit ? clamp(sInit / nInit, 0.01, 0.99) : p.pInit,
-      pLearn: nLearn ? clamp(sLearn / nLearn, 0.001, 0.5) : p.pLearn,
-      pGuess: nGuess ? clamp(sGuess / nGuess, 0.01, 0.6) : p.pGuess,
-      pSlip: nSlip ? clamp(sSlip / nSlip, 0.01, 0.6) : p.pSlip
-    };
-    const delta = Math.abs(next.pInit - p.pInit) + Math.abs(next.pLearn - p.pLearn) +
-      Math.abs(next.pGuess - p.pGuess) + Math.abs(next.pSlip - p.pSlip);
-    p = next;
-    if (delta < 1e-6) break;
-  }
-  return p;
-}
-const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+// ---------- BKT（标准单知识点模型 + EM，口径见 ./bkt-core.mjs） ----------
+const { bktPosterior, fitBKT, bktParamsOnly } = await import('./bkt-core.mjs');
 
 // ---------- AUC（Mann-Whitney） ----------
 function auc(scores, labels) {
@@ -360,7 +281,7 @@ function evalBKT(students) {
     }
     if (seqs.length < 50) continue;
     const p = fitBKT(seqs);
-    fitted.push({ topicId, name: topicById.get(topicId).name, ...p });
+    fitted.push({ topicId, name: topicById.get(topicId).name, ...bktParamsOnly(p) });
     const scores = [];
     for (let i = 0; i < seqs.length; i++) {
       scores.push(bktPosterior(seqs[i], p));
@@ -418,7 +339,7 @@ function runLogsMode(file) {
   for (const [topicId, seq] of byTopic) {
     if (seq.length < 10) continue;
     const p = fitBKT([seq]); // 单序列也能学出粗参数
-    fitted.push({ topicId, name: (topicById.get(topicId) || {}).name || null, ...p, samples: seq.length });
+    fitted.push({ topicId, name: (topicById.get(topicId) || {}).name || null, ...bktParamsOnly(p), samples: seq.length });
   }
   return { mode: 'real-logs', file, logs: arr.length, topicsFitted: fitted.length, fittedParams: fitted };
 }

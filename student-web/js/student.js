@@ -258,7 +258,11 @@
       ${topic.modelRef && window.CNPT?.components?.visualModels?.MODELS?.[topic.modelRef] ? `
         <div class="cnpt-detail-section">
           <h4>🎥 拖一拖，看变化</h4>
-          <div class="cnpt-vm-slot" data-model="${CNPT.utils.escapeHtml(topic.modelRef)}"></div>
+          <div class="cnpt-vm-slot" data-model="${CNPT.utils.escapeHtml(topic.modelRef)}"${(() => {
+            if (topic.modelRef !== 'hanzi-stroke') return '';
+            const chars = Array.isArray(topic.modelChars) ? topic.modelChars.join(',') : '';
+            return ` data-topic-id="${CNPT.utils.escapeHtml(topic.id)}"` + (chars ? ` data-chars="${CNPT.utils.escapeHtml(chars)}"` : '');
+          })()}></div>
         </div>
       ` : ''}
 

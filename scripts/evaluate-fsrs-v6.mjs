@@ -30,6 +30,10 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
+
+// 导出模型工厂供 scripts/verify-fsrs-formulas.mjs 做口径交叉验证；
+// 仅当本文件作为入口脚本时才执行 main()。
+export { makeFsrs4, makeFsrs6, migrate17to21, FSRS6_DEFAULT_W, genCards, evaluateModel, auc };
 const PARAMS_FILE = resolve(ROOT, 'data', 'fsrs-params.json');
 const OUT_FILE = resolve(ROOT, 'reports', 'fsrs-v6-evaluation.json');
 
@@ -465,4 +469,7 @@ function printReport(r) {
   r.conclusion.split('\n').forEach(l => console.log('  ' + l));
 }
 
-main();
+// ---------------- 入口 ----------------
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

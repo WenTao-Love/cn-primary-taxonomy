@@ -11,7 +11,7 @@
  *   node build.mjs --standalone     # 额外生成独立HTML版本
  *   node build.mjs --target=h5      # 仅生成指定入口的独立版本
  */
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -121,6 +121,37 @@ window.__CNPT_EMBEDDED.enhanced = ${JSON.stringify(enhanced).replace(/</g, '\\u0
 const fsrsParamsJs = `// CN-Primary-Taxonomy · FSRS 调度参数 (自动生成，请勿手动修改)\nwindow.__CNPT_FSRS_PARAMS__ = ${JSON.stringify(fsrsParams || {}).replace(/</g, '\\u003c')};\n`;
 writeFileSync(resolve(SHARED_DATA_DIR, 'fsrs-params.js'), fsrsParamsJs, 'utf8');
 console.log(`   ✓ shared/data/fsrs-params.js (${((fsrsParams && fsrsParams.w) ? '已校准/默认 17 参数' : '降级空对象')})`);
+
+// Service Worker 构建戳：sw.js 读取它决定缓存名，发版即自动失效旧缓存（Workbox 的 revision 思路）
+writeFileSync(resolve(ROOT, 'sw-stamp.json'),
+  JSON.stringify({ version: ASSET_VER, builtAt: new Date().toISOString() }, null, 2), 'utf8');
+
+// 生成 hanziStrokes.js（汉字笔顺数据：vendor 数据子集 + 知识点用字映射，按需加载）
+// 数据集名与产物全局键统一为 hanziStrokes（data-loader 按同一名字定位文件与 window.__CNPT_EMBEDDED 键）
+// 数据来源：data/vendor/hanzi-writer-data/<字>.json（原样复制自 hanzi-writer-data@2.0.1，未改动）
+// 知识点映射：data/hanzi-model-map.json（由 scripts/add-hanzi-model-refs.mjs 维护）
+let hanziStrokes = null;
+try {
+  const hanziDir = resolve(DATA_DIR, 'vendor', 'hanzi-writer-data');
+  const files = existsSync(hanziDir) ? readdirSync(hanziDir).filter(f => f.endsWith('.json')) : [];
+  const chars = {};
+  for (const f of files) {
+    chars[f.slice(0, -5)] = JSON.parse(readFileSync(resolve(hanziDir, f), 'utf8'));
+  }
+  const hanziMap = JSON.parse(readFileSync(resolve(DATA_DIR, 'hanzi-model-map.json'), 'utf8'));
+  hanziStrokes = { chars, models: hanziMap.topics || {}, provenance: hanziMap._provenance || '' };
+} catch (err) {
+  console.warn(`   ⚠️ 汉字笔顺数据加载失败，组件将不可用: ${err.message}`);
+}
+if (hanziStrokes) {
+  const hanziJs = `// CN-Primary-Taxonomy · 汉字笔顺数据 (自动生成，请勿手动修改)\n// 上游：hanzi-writer-data@2.0.1（Arphic Public License），渲染库 hanzi-writer@3.7.3（MIT）。\nwindow.__CNPT_EMBEDDED = window.__CNPT_EMBEDDED || {};\nwindow.__CNPT_EMBEDDED.hanziStrokes = ${JSON.stringify(hanziStrokes).replace(/</g, '\\u003c')};\n`;
+  writeFileSync(resolve(SHARED_DATA_DIR, 'hanziStrokes.js'), hanziJs, 'utf8');
+  console.log(`   ✓ shared/data/hanziStrokes.js (${Object.keys(hanziStrokes.chars).length} 字 / ${(hanziJs.length / 1024).toFixed(1)} KB)`);
+} else {
+  const emptyJs = `// CN-Primary-Taxonomy · 汉字笔顺数据 (自动生成，请勿手动修改)\nwindow.__CNPT_EMBEDDED = window.__CNPT_EMBEDDED || {};\nwindow.__CNPT_EMBEDDED.hanziStrokes = null;\n`;
+  writeFileSync(resolve(SHARED_DATA_DIR, 'hanziStrokes.js'), emptyJs, 'utf8');
+  console.log('   ✓ shared/data/hanziStrokes.js (空壳)');
+}
 
 // ========== 步骤2: 构建独立版本(可选) ==========
 if (BUILD_STANDALONE || TARGET) {

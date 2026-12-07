@@ -192,12 +192,19 @@
     }
 
     // 会动的模型（交互演示，仅当知识点声明 modelRef 且组件已加载时渲染）
+    // 汉字笔顺模型需要把用字表带到容器上：优先 topic.modelChars，其次按 topicId 从用字映射表取
+    let modelExtraAttrs = '';
+    if (topic.modelRef === 'hanzi-stroke') {
+      const chars = Array.isArray(topic.modelChars) ? topic.modelChars.join(',') : '';
+      modelExtraAttrs = ` data-topic-id="${escapeHtml(topic.id)}"`;
+      if (chars) modelExtraAttrs += ` data-chars="${escapeHtml(chars)}"`;
+    }
     let modelHtml = '';
     if (showModels && topic.modelRef && window.CNPT?.components?.visualModels?.MODELS?.[topic.modelRef]) {
       modelHtml = `
         <div class="cnpt-detail-section">
           <h4>🎥 会动的模型</h4>
-          <div class="cnpt-vm-slot" data-model="${escapeHtml(topic.modelRef)}"></div>
+          <div class="cnpt-vm-slot" data-model="${escapeHtml(topic.modelRef)}"${modelExtraAttrs}></div>
         </div>
       `;
     }

@@ -6,6 +6,7 @@
  *   CNPT.components.initVisualModels();                               // 注入样式（render 内部已自动调用）
  * 模型清单：fraction-bar（分数条）/ number-line（数轴）/ triangle-angle（三角形内角和）/ cube-net（正方体展开图）
  *         angle-protractor（角的度量）/ decimal-grid（小数的意义）
+ *         hanzi-stroke（汉字笔顺与描红，委托 shared/js/components/hanzi-stroke.js）
  * 带动画的模型均返回 anim 句柄，render() 会在重渲染前统一 stop，避免 rAF/定时器泄漏。
  */
 (function() {
@@ -576,7 +577,18 @@
     'triangle-angle': { title: '📐 三角形内角和', sub: '拉动顶点，三个角永远凑成 180°', render: renderTriangleAngle },
     'cube-net': { title: '🧊 正方体展开图', sub: '点一个面，找它的相对面', render: renderCubeNet },
     'angle-protractor': { title: '📐 角的度量', sub: '拖一拖，一度一度看角变大', render: renderAngleProtractor },
-    'decimal-grid': { title: '🔲 小数的意义', sub: '1 张方格 = 100 个小格', render: renderDecimalGrid }
+    'decimal-grid': { title: '🔲 小数的意义', sub: '1 张方格 = 100 个小格', render: renderDecimalGrid },
+    // 汉字笔顺：配置挂在外层 .cnpt-vm-slot 的 data-chars / data-topic-id 上，
+    // 但模型实际渲染到内层 .cnpt-vm-body，这里把外层配置透传进去（否则会回退成内置示例字）
+    'hanzi-stroke': {
+      title: '✍️ 笔顺与描红',
+      sub: '先看笔顺动画，再自己写一遍',
+      render: (body) => {
+        const slot = body.closest ? body.closest('.cnpt-vm-slot') : null;
+        const ds = slot && slot.dataset ? slot.dataset : {};
+        return window.CNPT?.components?.hanziStroke?.render(body, { chars: ds.chars, topicId: ds.topicId }) || {};
+      }
+    }
   };
 
   function injectStyles() {
@@ -628,6 +640,11 @@
     if (res.anim) activeAnim = res.anim;
   }
 
-  window.CNPT.components.visualModels = { MODELS, render, injectStyles, stop: stopActiveAnim };
+  function stopAll() {
+    stopActiveAnim();
+    if (window.CNPT?.components?.hanziStroke?.stop) window.CNPT.components.hanziStroke.stop();
+  }
+
+  window.CNPT.components.visualModels = { MODELS, render, injectStyles, stop: stopAll };
   window.CNPT.components.initVisualModels = injectStyles;
 })();

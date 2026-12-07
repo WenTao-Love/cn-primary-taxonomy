@@ -93,10 +93,12 @@
       const sinc = Math.exp(w[17] * (rating - 3 + w[18])) * Math.pow(S, -w[19]);
       return clamp(S * (rating >= 2 ? Math.max(1, sinc) : sinc), S_MIN, S_MAX);
     };
+    // 官方 next_difficulty_scalar：均值回归的锚点是 **initD(4)**（即 EASY 档初始难度），
+    // 不是 GOOD。历史实现误用 RATING.GOOD(=3)，已按官方源码修正（2026-12-07）。
     const nextD = (d, rating) => {
       const deltaD = -w[6] * (rating - 3);
       const newD = d + (10 - d) / 9 * deltaD;
-      return clamp(w[7] * initDifficulty(RATING.GOOD) + (1 - w[7]) * newD, D_MIN, D_MAX);
+      return clamp(w[7] * initDifficulty(RATING.EASY) + (1 - w[7]) * newD, D_MIN, D_MAX);
     };
 
     /** 由稳定性计算间隔天数（期望留存 desiredRetention） */

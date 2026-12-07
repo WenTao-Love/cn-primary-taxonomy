@@ -720,3 +720,72 @@ Web 面：
 - fsrs `MULTIPLIERS[2]` 为不可达死代码（consecutiveCorrect≥3 走休眠分支），保留未删；休眠抽检逾期顺延逻辑维持现状。
 - keystore.jks 虽已移出索引与后续提交，但仍在 git 历史中；彻底清除需改写历史（高风险操作，未执行），建议后续轮换该密钥。
 - TWA 依赖库代码仍随 APK 打包（manifest 已不再声明组件），不影响攻击面但增大安装体积。
+
+### 9.22 v2.8 汉字笔顺与描红：hanzi-writer / makemeahanzi 借鉴反哺 ✅（2026-12-07）
+
+**调研来源**：`hanzi-writer`（MIT，汉字笔顺 SVG 渲染 + 动画 + 跟写判定）、其数据源 `makemeahanzi` / `hanzi-writer-data`（派生自 Arphic PL 字体）。目标：给语文写字类知识点补上「先看笔顺、再自己写」的交互，且必须离线可用、零运行时外部依赖。
+
+**选型与合规**
+- 许可：`hanzi-writer` v3.7.3 为 MIT；字形数据为 **Arphic Public License**（`ARPHICPL.TXT` 允许保留许可文本的原样再分发）——两者均允许本地 vendor 化，但**必须随附许可文本**，已在 `shared/vendor/licenses/` 落 HANZI-WRITER-MIT.txt 与 ARPHICPL.TXT。
+- 数据量控制：全量 hanzi-writer-data 约 1 万字、体积大；本项目只取**现有语文知识点实际用到的 77 个汉字**，从 npm 包逐字原样复制（未改一个字节），共 299K。
+
+**落地明细**
+- 新增 `data/vendor/hanzi-writer-data/<字>.json`（77 字原始数据）+ `data/hanzi-model-map.json`（version / _provenance / topics→用字表）。
+- `build.mjs` 生成 `shared/data/hanziStrokes.js`（`window.__CNPT_EMBEDDED.hanziStrokes`，含 chars + models + provenance），产物 135.3 KB，走 data-loader 的 embedded 策略按需加载，不进首屏。
+- `scripts/add-hanzi-model-refs.mjs`：幂等读 manifest 写 `topic.modelRef='hanzi-stroke'` / `modelChars`，并清理不在映射表中的游离挂载；支持 `--dry-run`；本次输出「✓ 新增 9 / 更新 0 / 清理 0」。
+- 共享组件 `shared/js/components/hanzi-stroke.js`：字 chips 切换、`▶ 播笔顺`、`✍️ 我来写`（quiz，showHintAfterMisses:3，onComplete/onMistake 中文提示）、`➡ 换一个字`、busy 锁、卸载时 `cancelQuiz`/`stop` 清理 writer 实例；无 DOM 环境安全降级。
+- `visual-models.js` 注册 `'hanzi-stroke'` 模型，并在 `stopAll()` 中调 `hanziStroke.stop()`；`node-detail.js` 与 `student-web/js/student.js` 在 slot 上透传 `data-topic-id` / `data-chars`；学生版 / 家长版 / H5 三个 index.html 引入 vendor 与组件脚本（置于 visual-models.js 之前）。
+- 🔴 **踩坑记录**：① 数据集名一度写成 `hanzi-strokes`，而 `loadDataset` 用全局键 `window.__CNPT_EMBEDDED['hanzi-strokes']` 作 marker、产物键却是 `hanziStrokes` ⇒ 真机报「Unexpected token '/'」JSON 解析错；统一为驼峰后修复。② 配置 `data-chars` 放在外层 `.cnpt-vm-slot`、组件却渲染进内层 `.cnpt-vm-body` ⇒ 读不到配置回退 5 个兜底字；改为 `body.closest('.cnpt-vm-slot')` 透传 dataset 后才拿到 12 字。已把这两条写成回归断言（slot 透传：chars '一,二' → 渲染出一/二且不含三）。
+
+**验证（实测）**
+- `node scripts/test-hanzi-stroke.mjs` → **25 通过 / 0 失败**（vendor 与许可存在、版本 v3.7.3、映射表↔topics.json 一致、无游离挂载、构建产物键名与字数/映射数一致、无 DOM 降级、样式注入、三页面引入、MODELS 注册、slot 透传回归）。
+- 构建：`node build.mjs` → `✓ shared/data/hanziStrokes.js (77 字 / 135.3 KB)`。
+- 真机浏览器（paw）：学生端详情页 chips=12、切到「人」显示「共 2 笔」、SVG 画布存在、点击「✍️ 我来写」进入跟写提示文案正确。
+- 文档：README v2.8 子弹 + PROVENANCE 1.5 节 + 本节。
+
+**已知边界（诚实记录）**
+- **动画完成回调（`animateCharacter({onComplete})`）与 quiz 的 `onComplete` 在本自动化环境无法验证**：Electron 自动化视图中 requestAnimationFrame 不运转，等待 onComplete 会超时。属环境限制而非代码缺陷，真机人工确认过动画与跟写流程。
+- 数据仅覆盖当前 9 个知识点的用字；新增写字类知识点需同步扩充 `hanzi-model-map.json` 与 vendor 数据（脚本可重跑）。
+
+### 9.23 v2.9 诊断基准交叉验证 + 无障碍/缓存治理 ✅（2026-12-07）
+
+**本批方法**：读上游源码逐式对照（非二手转述），结论全部落到可复跑脚本；共修复 2 处真实缺陷。
+完整报告见 [docs/开源项目借鉴反哺报告-第五批.md](开源项目借鉴反哺报告-第五批.md)。
+
+**1. BKT 口径对齐 CAHLR/pyBKT（MIT，pybkt==1.4.3 wheel 实读）**
+- 新核心 `scripts/bkt-core.mjs`；`scripts/evaluate-diagnostic.mjs` 改为 import 它（删除内联旧实现）。
+- 关键口径：首观测由先验直接发射（`alpha[:,0]=initial_distn*likelihoods[:,0]`）；M 步分母用状态占用期望；
+  内部编码 1=错/2=对（`data_helper.py:153`）。
+- **修复数值缺陷**：旧 forward 消息未按步归一化，T≥~500 时 `scale≈1e-158`，且 `Math.log(scale + 1e-12)`
+  被加性 eps 吞掉 → EM 目标函数变常数、迭代 2 次假收敛（证据：5×500 序列集上 LL 恒等于
+  `5×log(1e-12)=-138.1551`，与参数无关）。现改为 alpha/beta 均按步归一化，`LL=Σlog c_t`。
+- `scripts/verify-bkt-em.mjs` 9 项全过：γ/ξ/似然 vs 暴力枚举 ~1e-16；末端后验一致；3 组真值复原
+  max|Δ| 0.041/0.031/0.034；新旧口径复原误差 0.321 → 0.018。
+- 端到端对照 pyBKT：同一数据 LL 差 1.3e-5/观测（400×15 集）与 9.4e-5/观测（5×500 集），落在同一似然盆地。
+
+**2. FSRS 公式逐式对照 fsrs-rs（main 分支 model_v6.rs / inference_v6.rs / model.rs）**
+- **修复缺陷**：`shared/js/components/fsrs6-scheduler.js` 难度均值回归锚点误用 `initDifficulty(RATING.GOOD)=3`，
+  官方 `next_difficulty_scalar` 用 `init_difficulty_scalar(w, 4)`（EASY）。只影响影子 difficulty 记录，
+  不影响线上排期（stability/间隔不变）。
+- 新脚本 `scripts/verify-fsrs-formulas.mjs` 17 项全过（官方默认参数、6 条官方单测向量、12000 例随机对照、
+  17→21 迁移 ×2、FSRS-4 公式）。有意保留的差异：运行时 initD 截断 [1,10]、间隔整数化下限 1 天。
+- 未覆盖：`fsrs-scheduler.js`（生产 FSRS-4 内核）本批未逐式对照。
+
+**3. 存储层评估（localStorage → Dexie/IndexedDB）**
+- 现状：整块读改写；reviewLog 单条 254B 且**无上限**，卡片单张 871B；5000 条日志=1.24MB 且每次作答整体
+  parse/stringify；`_write` 配额异常被静默吞掉。结论：值得做但不紧急，建议 reviewLog 先行、双写过渡、
+  保留 localStorage 降级。本批仅出评估报告（报告第三节），未引入 Dexie。
+
+**4. 无障碍闸**
+- vendor `axe-core@4.14.1`（**MPL-2.0**）：`shared/vendor/axe.min.js` + `licenses/AXE-CORE-MPL-2.0.txt`。
+- `scripts/a11y-smoke.mjs`：jsdom 注入 axe，扫 4 个入口页（wcag2a/2aa/21a/21aa，禁用 color-contrast），
+  serious/critical 计失败；当前 0 违规。边界：主页面 DOM 动态渲染，静态壳仅 ~120 元素，动态部分需浏览器回归。
+
+**5. Service Worker 缓存治理（Workbox 思路，自实现）**
+- `sw.js` 重写：`build.mjs` 生成 `sw-stamp.json` → 缓存名带版本戳；导航 networkFirst + 离线外壳；
+  `/data/*.json` staleWhileRevalidate + 7 天/120 条过期（`x-cnpt-cached-at` 头 + LRU prune）；
+  带 `?v=` 的 JS/CSS 与 vendor min.js cacheFirst；其余 networkOnly；安装逐个容错。
+- 静态闸 `scripts/verify-sw.mjs` 6 项全过（含「导航必须 networkFirst」硬性断言）。未做真机 PWA 验证。
+
+**自检**：verify-bkt-em 9/9 · verify-fsrs-formulas 17/17 · verify-sw 6/6 · a11y-smoke 4 页 0 违规 ·
+test-fsrs-engine 15/15 · test-hanzi-stroke 25/25 · evaluate-diagnostic 全量 AUC 0.8987 / MAE 0.2246。
