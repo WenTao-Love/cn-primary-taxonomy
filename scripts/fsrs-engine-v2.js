@@ -109,6 +109,10 @@
         questionId: questionInfo ? questionInfo.questionId : null
       };
       this.reviewLog.push(reviewEntry);
+      // 日志体积上限，防止 localStorage 无限膨胀
+      if (this.reviewLog.length > 2000) {
+        this.reviewLog = this.reviewLog.slice(-2000);
+      }
       card.totalReviews++;
       if (isCorrect) card.totalCorrect++;
 
@@ -167,6 +171,10 @@
           confidence: confidence,
           timestamp: now
         });
+        // 错题本体积上限（shared 版同口径为 500）
+        if (this.errorLog.length > 500) {
+          this.errorLog = this.errorLog.slice(-500);
+        }
       }
 
       card.lastReview = now;

@@ -261,3 +261,34 @@ README宣传"纯前端、零依赖"。但实际上：
 *本报告采用"揭短"写法，不意味着项目没有价值。恰恰相反，只有直视问题，才能知道下一步走哪里。*
 
 *v1.1 · 2026年8月22日（v1.0初版 + 代码Bug修复/数据补全更新）*
+
+---
+
+## 附录：2026-12-07 SecSkills 复测更新（移动端安全专项）
+
+> 本节为后续轮次追加，保留上方 2026-08 原文不作修改。复测方法参照 DaoYiSec/SecSkills 的 `android-h1`（HackerOne 移动漏洞模式）与 `skill-dfyx_code_security_review`（五阶段审计协议）。
+
+### A.1 本轮修复（均已实测验证）
+
+| # | 级别 | 问题 | 修复 |
+|---|---|---|---|
+| M-1 | 配置 | WebView 开放 file URL 跨文件/跨源读取 | 两个 FileAccess 权限置 false；实测离线页渲染不受影响 |
+| M-2 | 配置 | allowBackup=true，诊断数据可被 adb backup 提取 | 置 false；`dumpsys package` 确认无 ALLOW_BACKUP |
+| M-3 | 密钥 | keystore.jks 入库 + 默认口令硬编码 | 移出 git 索引 + .gitignore；build.gradle 改条件签名（无密钥也可构建） |
+| M-4 | 残留 | TWA 四组件 exported + DEFAULT_URL 指向 10.0.2.2 + 桌面双图标 | 删除全部 TWA 声明；aapt 核验仅剩 MainActivity |
+| W-1 | 交互 | 底部按钮被长内容遮挡，表象"点击无反应" | 9 个视图切换入口统一 scrollToTop()，实测修复 |
+| W-2 | 交互 | 旋转/尺寸变化 Activity 重建丢进度 | configChanges 自处理，实测横屏后答题状态完整保持 |
+| W-3 | 逻辑 | 错题复习总从"最近一条"知识点开始 | 改为取错题数最多的知识点 |
+| W-4 | 加固 | innerHTML 拼接无统一转义、localStorage 无异常保护 | escapeHtml 扩单引号并覆盖 20+ 处 sink；store 封装 try/catch |
+| W-5 | 加固 | reviewLog/errorLog 无上限 | 上限 2000 / 500（对齐 shared 版） |
+| W-6 | 加固 | practice 队列失效 ID 可致递归栈溢出 | 深度上限 20，超限走正常结束 |
+
+### A.2 仍然存在的诚实记录
+
+- keystore.jks 仍在 git 历史中，未改写历史（高风险），建议轮换密钥。
+- evaluate-diagnostic.mjs 跑满 2 分钟超时未完成（历史遗留）。
+- fsrs MULTIPLIERS[2] 不可达死代码保留；休眠抽检逾期顺延逻辑未动。
+- SecSkills 103 项未逐条自动化执行，本轮覆盖 android-h1 与 dfyx 两大参照系（人工审计）。
+- TWA 依赖库仍随包体打包（manifest 已无组件声明），体积有冗余。
+
+*更新 · 2026年12月7日*

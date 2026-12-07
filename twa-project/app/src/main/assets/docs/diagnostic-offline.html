@@ -743,13 +743,15 @@ class DiagnosticEngine {
   /**
    * 获取下一道题（难度自适应）
    */
-  getNextQuestion(session) {
+  getNextQuestion(session, _depth) {
     // 定向练习模式：按平铺的题目队列逐题练习
     if (session.practiceMode && session.practiceQueue && session.practiceQueue.length > 0) {
       const qid = session.practiceQueue.shift();
       const question = this.questions.find(q => q.id === qid);
       if (!question) {
-        return this.getNextQuestion(session);
+        // 防御：队列中存在失效题ID时跳过；超过深度上限则终止，避免异常数据导致递归栈溢出
+        if ((_depth || 0) >= 20) return null;
+        return this.getNextQuestion(session, (_depth || 0) + 1);
       }
       session.currentTopicId = question.topicId;
       // 计数统一由提交动作驱动（submitAnswer/submitConfirmAnswer），出题不计数
@@ -1405,6 +1407,10 @@ if (typeof module !== 'undefined' && module.exports) {
         questionId: questionInfo ? questionInfo.questionId : null
       };
       this.reviewLog.push(reviewEntry);
+      // 日志体积上限，防止 localStorage 无限膨胀
+      if (this.reviewLog.length > 2000) {
+        this.reviewLog = this.reviewLog.slice(-2000);
+      }
       card.totalReviews++;
       if (isCorrect) card.totalCorrect++;
 
@@ -1463,6 +1469,10 @@ if (typeof module !== 'undefined' && module.exports) {
           confidence: confidence,
           timestamp: now
         });
+        // 错题本体积上限（shared 版同口径为 500）
+        if (this.errorLog.length > 500) {
+          this.errorLog = this.errorLog.slice(-500);
+        }
       }
 
       card.lastReview = now;
@@ -1769,8 +1779,19 @@ const REASON_MAP = {
 };
 
 function escapeHtml(str) {
-    return String(str == null ? '' : str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return String(str == null ? '' : str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
+
+// 视图切换后回到顶部：内容区较长时底部固定按钮可能被遮挡，导致“点击无反应”
+function scrollToTop() {
+    try { window.scrollTo(0, 0); } catch (e) { /* 忽略 */ }
+}
+
+// localStorage 安全封装：隐私模式/存储被禁用/容量满时不抛异常中断流程
+const store = {
+    get: function(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+    set: function(key, val) { try { localStorage.setItem(key, val); } catch (e) { console.warn('本地存储不可用:', e); } }
+};
 
 // 轻量提示条：替代原生 alert（离线 WebView 中 alert 不显示）
 let _toastTimer = null;
@@ -1826,7 +1847,7 @@ function init() {
 
 // 从localStorage读取保存的年级设置
 function loadSavedGrade() {
-    const savedGrade = localStorage.getItem('childGrade');
+    const savedGrade = store.get('childGrade');
     if (savedGrade) {
         selectedGrade = parseInt(savedGrade);
     }
@@ -1855,7 +1876,7 @@ function closeSettings() {
 }
 function saveSettings() {
     const grade = document.getElementById('gradeSelect').value;
-    localStorage.setItem('childGrade', grade);
+    store.set('childGrade', grade);
     selectedGrade = parseInt(grade);
     closeSettings();
     renderGradeSelector();
@@ -1910,7 +1931,7 @@ function renderGradeSelector() {
         btn.innerHTML = '<div class="grade-name">' + grade + '年级</div><div class="topic-count">' + count + '个知识点</div>';
         btn.onclick = () => {
             selectedGrade = grade;
-            localStorage.setItem('childGrade', grade);
+            store.set('childGrade', grade);
             document.querySelectorAll('#gradeSelector .grade-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
             renderTopicList();
@@ -1920,7 +1941,7 @@ function renderGradeSelector() {
         const btn2 = btn.cloneNode(true);
         btn2.onclick = () => {
             selectedGrade = grade;
-            localStorage.setItem('childGrade', grade);
+            store.set('childGrade', grade);
             document.querySelectorAll('#gradeSelector2 .grade-btn').forEach(b => b.classList.remove('active'));
             btn2.classList.add('active');
         };
@@ -1957,7 +1978,7 @@ function renderTopicList() {
                 statusBadge = '<span class="topic-status status-mastered">' + reviewStatus.daysUntil + '天后复习</span>';
             }
         }
-        item.innerHTML = '<div class="topic-info"><h4>' + topic.name + '</h4><p>' + (topic.description || '') + '</p></div><div style="display:flex;gap:8px;align-items:center;">' + statusBadge + '<button class="btn btn-primary btn-sm" onclick="startDiagnostic(\'' + topic.id + '\')">开始诊断</button></div>';
+        item.innerHTML = '<div class="topic-info"><h4>' + escapeHtml(topic.name) + '</h4><p>' + escapeHtml(topic.description || '') + '</p></div><div style="display:flex;gap:8px;align-items:center;">' + statusBadge + '<button class="btn btn-primary btn-sm" onclick="startDiagnostic(\'' + escapeHtml(topic.id) + '\')">开始诊断</button></div>';
         container.appendChild(item);
     });
 
@@ -1980,7 +2001,7 @@ function searchTopics() {
         results.forEach(topic => {
             const item = document.createElement('div');
             item.className = 'topic-item';
-            item.innerHTML = '<div class="topic-info"><h4>' + topic.name + '</h4><p>' + topic.subject + ' · ' + topic.grade + '年级 · ' + (topic.description || '') + '</p></div><button class="btn btn-primary btn-sm" onclick="startDiagnostic(\'' + topic.id + '\')">开始诊断</button>';
+            item.innerHTML = '<div class="topic-info"><h4>' + escapeHtml(topic.name) + '</h4><p>' + escapeHtml(topic.subject) + ' · ' + escapeHtml(topic.grade) + '年级 · ' + escapeHtml(topic.description || '') + '</p></div><button class="btn btn-primary btn-sm" onclick="startDiagnostic(\'' + escapeHtml(topic.id) + '\')">开始诊断</button>';
             container.appendChild(item);
         });
     }
@@ -1989,6 +2010,7 @@ function searchTopics() {
 
 // ========== 开始诊断 ==========
 function startDiagnostic(topicId) {
+    scrollToTop();
     session = engine.startSession(topicId, {
         maxQuestions: 20,
         confirmOnFail: true,
@@ -2002,6 +2024,7 @@ function startDiagnostic(topicId) {
 
 // ========== 整册诊断 ==========
 function startGradeDiagnostic() {
+    scrollToTop();
     const topics = allTopics.filter(t => t.subject === selectedSubject && t.grade === selectedGrade);
     if (topics.length === 0) { appAlert('该年级暂无知识点'); return; }
     const diagnosticTopicIds = new Set(engine.questions.map(q => q.topicId));
@@ -2031,6 +2054,7 @@ function startGradeDiagnostic() {
 
 // ========== 加载下一道题 ==========
 function loadNextQuestion() {
+    scrollToTop();
     // 想法已填但没来得及点错因就切题：先存入本题错题记录，避免丢失
     const noteEl = document.getElementById('reasonNote');
     if (noteEl && noteEl.value.trim() && fsrs) {
@@ -2074,7 +2098,7 @@ function loadNextQuestion() {
     question.question.options.forEach((option, index) => {
         const optionEl = document.createElement('div');
         optionEl.className = 'option';
-        optionEl.innerHTML = '<div class="option-label">' + String.fromCharCode(65 + index) + '</div><div>' + option + '</div>';
+        optionEl.innerHTML = '<div class="option-label">' + String.fromCharCode(65 + index) + '</div><div>' + escapeHtml(option) + '</div>';
         optionEl.onclick = () => selectOption(index);
         optionsContainer.appendChild(optionEl);
     });
@@ -2143,9 +2167,9 @@ function submitAnswer() {
     if (session.practiceMode && currentQuestion) {
         const q = currentQuestion.question;
         const correctText = (q.options && q.options[q.answer]) || '';
-        let parseHtml = '<strong>✅ 正确答案：' + String.fromCharCode(65 + q.answer) + '. ' + correctText + '</strong>';
+        let parseHtml = '<strong>✅ 正确答案：' + String.fromCharCode(65 + q.answer) + '. ' + escapeHtml(correctText) + '</strong>';
         if (q.hint) {
-            parseHtml += '<br>💡 引导：' + q.hint;
+            parseHtml += '<br>💡 引导：' + escapeHtml(q.hint);
         }
         if (!result.correct) {
             parseHtml += '<br>❌ 这题还没掌握，已记入错题本。点一下错因，补法更对症：';
@@ -2181,6 +2205,7 @@ function skipQuestion() { loadNextQuestion(); }
 
 // ========== 显示结果 ==========
 function showResults() {
+    scrollToTop();
     const isPractice = !!(session && session.practiceMode);
     const report = engine.finishSession(session);
     document.getElementById('quizContainer').classList.remove('active');
@@ -2212,7 +2237,7 @@ function showResults() {
         report.learningPath.forEach((item, index) => {
             const pathItem = document.createElement('div');
             pathItem.className = 'path-item';
-            pathItem.innerHTML = '<div class="path-step ' + item.status + '">' + (index + 1) + '</div><div><div style="font-weight:600;">' + item.name + '</div><div style="font-size:14px;color:#718096;">' + item.subject + ' · ' + item.grade + '年级 · ' + (item.description || '') + '</div></div>';
+            pathItem.innerHTML = '<div class="path-step ' + item.status + '">' + (index + 1) + '</div><div><div style="font-weight:600;">' + escapeHtml(item.name) + '</div><div style="font-size:14px;color:#718096;">' + escapeHtml(item.subject) + ' · ' + escapeHtml(item.grade) + '年级 · ' + escapeHtml(item.description || '') + '</div></div>';
             pathContainer.appendChild(pathItem);
         });
     }
@@ -2270,16 +2295,17 @@ function renderResultList(containerId, items, status) {
         topicItem.className = 'topic-item';
         let reasonRow = '';
         if (status === '薄弱' || status === '不稳') {
+            const safeId = escapeHtml(item.topicId);
             reasonRow = '<div class="reason-row"><span style="font-size:12px;color:#a0aec0;">错因</span>' +
-                '<button class="reason-btn" data-topic="' + item.topicId + '" onclick="markWeakReason(\'' + item.topicId + '\', \'careless\')">粗心</button>' +
-                '<button class="reason-btn" data-topic="' + item.topicId + '" onclick="markWeakReason(\'' + item.topicId + '\', \'unknown\')">没掌握</button>' +
-                '<button class="reason-btn" data-topic="' + item.topicId + '" onclick="markWeakReason(\'' + item.topicId + '\', \'unsolved\')">不会做</button>' +
+                '<button class="reason-btn" data-topic="' + safeId + '" onclick="markWeakReason(\'' + safeId + '\', \'careless\')">粗心</button>' +
+                '<button class="reason-btn" data-topic="' + safeId + '" onclick="markWeakReason(\'' + safeId + '\', \'unknown\')">没掌握</button>' +
+                '<button class="reason-btn" data-topic="' + safeId + '" onclick="markWeakReason(\'' + safeId + '\', \'unsolved\')">不会做</button>' +
                 '</div>';
         }
         const practiceBtn = (status !== '未测')
-            ? '<button class="btn btn-warning btn-sm" style="margin-left:8px;" onclick="startPractice([\'' + item.topicId + '\'])">▶ 练习</button>'
+            ? '<button class="btn btn-warning btn-sm" style="margin-left:8px;" onclick="startPractice([\'' + escapeHtml(item.topicId) + '\'])">▶ 练习</button>'
             : '';
-        topicItem.innerHTML = '<div class="topic-info"><h4>' + (topic ? topic.name : item.topicId) + '</h4><p>' + (item.message || '') + '</p>' + reasonRow + '</div><span style="display:flex;align-items:center;"><span class="topic-status status-' + (status === '薄弱' ? 'weak' : status === '不稳' ? 'unstable' : 'untested') + '">' + status + '</span>' + practiceBtn + '</span>';
+        topicItem.innerHTML = '<div class="topic-info"><h4>' + escapeHtml(topic ? topic.name : item.topicId) + '</h4><p>' + escapeHtml(item.message || '') + '</p>' + reasonRow + '</div><span style="display:flex;align-items:center;"><span class="topic-status status-' + (status === '薄弱' ? 'weak' : status === '不稳' ? 'unstable' : 'untested') + '">' + status + '</span>' + practiceBtn + '</span>';
         container.appendChild(topicItem);
     });
 }
@@ -2299,15 +2325,15 @@ function renderAdvice(report) {
         return;
     }
     const advice = engine.getStudyAdvice(weakItem.topicId);
-    let html = '<div class="topic-item" style="margin-bottom:15px;"><div class="topic-info"><h4>📚 ' + advice.topic + '</h4><p>' + (advice.description || '') + '</p></div></div>';
+    let html = '<div class="topic-item" style="margin-bottom:15px;"><div class="topic-info"><h4>📚 ' + escapeHtml(advice.topic) + '</h4><p>' + escapeHtml(advice.description || '') + '</p></div></div>';
     if (advice.prerequisites.length > 0) {
-        html += '<div style="margin-bottom:10px;"><strong>前置知识：</strong>' + advice.prerequisites.map(p => '<span class="topic-status ' + (p.strength === 'hard' ? 'status-weak' : 'status-unstable') + '" style="margin-right:5px;">' + p.name + '</span>').join('') + '</div>';
+        html += '<div style="margin-bottom:10px;"><strong>前置知识：</strong>' + advice.prerequisites.map(p => '<span class="topic-status ' + (p.strength === 'hard' ? 'status-weak' : 'status-unstable') + '" style="margin-right:5px;">' + escapeHtml(p.name) + '</span>').join('') + '</div>';
     }
     if (advice.successors.length > 0) {
-        html += '<div style="margin-bottom:10px;"><strong>后续应用：</strong>' + advice.successors.map(s => '<span class="topic-status status-mastered" style="margin-right:5px;">' + s.name + '</span>').join('') + '</div>';
+        html += '<div style="margin-bottom:10px;"><strong>后续应用：</strong>' + advice.successors.map(s => '<span class="topic-status status-mastered" style="margin-right:5px;">' + escapeHtml(s.name) + '</span>').join('') + '</div>';
     }
     if (advice.tips.length > 0) {
-        html += '<div style="background:#f7fafc;padding:15px;border-radius:8px;margin-top:10px;"><strong>💡 学习建议：</strong><ul style="margin:10px 0 0 20px;padding:0;">' + advice.tips.map(tip => '<li style="margin-bottom:5px;">' + tip + '</li>').join('') + '</ul></div>';
+        html += '<div style="background:#f7fafc;padding:15px;border-radius:8px;margin-top:10px;"><strong>💡 学习建议：</strong><ul style="margin:10px 0 0 20px;padding:0;">' + advice.tips.map(tip => '<li style="margin-bottom:5px;">' + escapeHtml(tip) + '</li>').join('') + '</ul></div>';
     }
     adviceContent.innerHTML = html;
 }
@@ -2339,14 +2365,14 @@ function renderPrereq(report) {
             const strengthLabel = isHard ? "必须先学" : "建议先学";
             const strengthClass = isHard ? "status-weak" : "status-unstable";
             const stepClass = isHard ? "weak" : "unstable";
-            html += '<div class="path-item"><div class="path-step ' + stepClass + '">前置</div><div><div style="font-weight:600;">' + p.name + '</div><div style="font-size:14px;color:#718096;">' + p.subject + ' · ' + p.grade + '年级 · <span class="topic-status ' + strengthClass + '">' + strengthLabel + '</span></div></div></div>';
+            html += '<div class="path-item"><div class="path-step ' + stepClass + '">前置</div><div><div style="font-weight:600;">' + escapeHtml(p.name) + '</div><div style="font-size:14px;color:#718096;">' + escapeHtml(p.subject) + ' · ' + escapeHtml(p.grade) + '年级 · <span class="topic-status ' + strengthClass + '">' + strengthLabel + '</span></div></div></div>';
         });
     }
     
     if (advice.successors.length > 0) {
         html += '<div style="margin-top:15px; margin-bottom:15px;"><strong>📈 后续会用到：</strong></div>';
         advice.successors.forEach(s => {
-            html += '<div class="path-item"><div class="path-step mastered">后续</div><div><div style="font-weight:600;">' + s.name + '</div><div style="font-size:14px;color:#718096;">' + s.subject + ' · ' + s.grade + '年级</div></div></div>';
+            html += '<div class="path-item"><div class="path-step mastered">后续</div><div><div style="font-weight:600;">' + escapeHtml(s.name) + '</div><div style="font-size:14px;color:#718096;">' + escapeHtml(s.subject) + ' · ' + escapeHtml(s.grade) + '年级</div></div></div>';
         });
     }
     
@@ -2371,7 +2397,7 @@ function renderLineage(report) {
     }
     // 反转：从最底层前置一路指向当前错题知识点
     const nodes = lineage.nodes.slice().reverse();
-    let banner = '<div class="lineage-banner">🔍 <strong>' + (target.name || '') + '</strong> 的错题溯源链：';
+    let banner = '<div class="lineage-banner">🔍 <strong>' + escapeHtml(target.name || '') + '</strong> 的错题溯源链：';
     if (lineage.crossGrade && lineage.gradeSpan) {
         banner += '从 ' + lineage.gradeSpan[1] + ' 年级一路追溯到 <strong>' + lineage.gradeSpan[0] + ' 年级</strong>，';
     }
@@ -2386,12 +2412,12 @@ function renderLineage(report) {
         const isTarget = idx === nodes.length - 1;
         const gradeLabel = (n.grade !== null && n.grade !== undefined) ? (n.grade + ' 年级') : '';
         html += '<div class="lineage-node' + (isTarget ? ' target' : '') + '">';
-        html += '<span class="lineage-grade">' + gradeLabel + '</span>';
-        html += '<div><div class="lineage-name">' + n.name + '</div>';
+        html += '<span class="lineage-grade">' + escapeHtml(gradeLabel) + '</span>';
+        html += '<div><div class="lineage-name">' + escapeHtml(n.name) + '</div>';
         if (isTarget) {
             html += '<div class="lineage-meta">👈 本次错误对应的知识点</div>';
         } else if (n.reason) {
-            html += '<div class="lineage-reason">⛓ ' + n.reason + '</div>';
+            html += '<div class="lineage-reason">⛓ ' + escapeHtml(n.reason) + '</div>';
         }
         html += '</div></div>';
         if (!isTarget) {
@@ -2450,6 +2476,7 @@ function exportResult() {
 
 // ========== 返回选题 ==========
 function backToEntry() {
+scrollToTop();
 document.getElementById('resultContainer').classList.remove('active');
 document.getElementById('quizContainer').classList.remove('active');
 document.getElementById('reviewContainer').classList.remove('active');
@@ -2463,6 +2490,7 @@ renderTopicList();
 
 // ========== 复习系统（FSRS） ==========
 function showReview() {
+    scrollToTop();
     if (!fsrs) return;
     const due = fsrs.getDueToday();
     const container = document.getElementById('reviewList');
@@ -2479,7 +2507,7 @@ function showReview() {
             item.className = 'review-item';
             const dormantText = status && status.dormant ? ' · 休眠抽检' : '';
             const daysText = status && status.daysUntil !== null ? status.daysUntil + '天后' : '';
-            item.innerHTML = '<div class="review-item-info"><div class="review-item-name">' + (topic ? topic.name : topicId) + '</div><div class="review-item-meta">' + (topic ? topic.subject + ' · ' + topic.grade + '年级' : '') + dormantText + ' · ' + daysText + '</div></div><span class="review-due">待复习</span>';
+            item.innerHTML = '<div class="review-item-info"><div class="review-item-name">' + escapeHtml(topic ? topic.name : topicId) + '</div><div class="review-item-meta">' + escapeHtml(topic ? topic.subject + ' · ' + topic.grade + '年级' : '') + dormantText + ' · ' + daysText + '</div></div><span class="review-due">待复习</span>';
             container.appendChild(item);
         });
     }
@@ -2499,6 +2527,7 @@ function startReview() {
 
 // ========== 错题本 ==========
 function showErrorNotebook() {
+    scrollToTop();
     if (!fsrs) return;
     const errors = fsrs.getErrors();
     const container = document.getElementById('errorList');
@@ -2516,15 +2545,15 @@ function showErrorNotebook() {
             const selectedText = err.options ? err.options[err.selected] : '';
             let extraHtml = '';
             if (err.reason && REASON_MAP[err.reason]) {
-                extraHtml += '<div class="error-answer">错因：<span class="reason-tag ' + err.reason + '">' + REASON_MAP[err.reason].label + '</span>　💊 ' + REASON_MAP[err.reason].fix + '</div>';
+                extraHtml += '<div class="error-answer">错因：<span class="reason-tag ' + escapeHtml(err.reason) + '">' + escapeHtml(REASON_MAP[err.reason].label) + '</span>　💊 ' + escapeHtml(REASON_MAP[err.reason].fix) + '</div>';
             }
             if (err.note) {
                 extraHtml += '<div class="error-answer">💭 当时的想法：' + escapeHtml(err.note) + '</div>';
             }
-            item.innerHTML = '<div class="error-question">' + (err.question || '') + '</div>' +
-                '<div class="error-answer"><span class="correct">✓ 正确答案：' + correctText + '</span></div>' +
-                '<div class="error-answer"><span class="wrong">✗ 你的答案：' + selectedText + '</span></div>' +
-                '<div class="error-answer" style="margin-top:5px;">知识点：' + (topic ? topic.name : err.topicId) + ' · ' + (topic ? topic.subject + ' ' + topic.grade + '年级' : '') + '</div>' +
+            item.innerHTML = '<div class="error-question">' + escapeHtml(err.question || '') + '</div>' +
+                '<div class="error-answer"><span class="correct">✓ 正确答案：' + escapeHtml(correctText) + '</span></div>' +
+                '<div class="error-answer"><span class="wrong">✗ 你的答案：' + escapeHtml(selectedText) + '</span></div>' +
+                '<div class="error-answer" style="margin-top:5px;">知识点：' + escapeHtml(topic ? topic.name : err.topicId) + ' · ' + escapeHtml(topic ? topic.subject + ' ' + topic.grade + '年级' : '') + '</div>' +
                 '<div class="error-answer">信心：' + (err.confidence !== null ? err.confidence + '%' : '未记录') + ' · 时间：' + new Date(err.timestamp).toLocaleString('zh-CN') + '</div>' +
                 extraHtml;
             container.appendChild(item);
@@ -2541,8 +2570,14 @@ function startErrorReview() {
     if (!fsrs) return;
     const errors = fsrs.getErrors();
     if (errors.length === 0) { appAlert('没有错题需要复习'); return; }
-    // 找到第一个错题的知识点
-    const topicId = errors[errors.length - 1].topicId;
+    // 优先攻克错题数最多的知识点，而不是最近一条错题所属知识点
+    const counts = {};
+    errors.forEach(e => { counts[e.topicId] = (counts[e.topicId] || 0) + 1; });
+    let topicId = errors[errors.length - 1].topicId;
+    let maxCount = 0;
+    Object.keys(counts).forEach(id => {
+        if (counts[id] > maxCount) { maxCount = counts[id]; topicId = id; }
+    });
     startDiagnostic(topicId);
 }
 
@@ -2564,6 +2599,7 @@ function getSheetErrors() {
 }
 
 function showPracticeSheet() {
+    scrollToTop();
     if (!fsrs) return;
     sheetExcluded = new Set();
     document.getElementById('errorNotebookContainer').classList.remove('active');
@@ -2572,6 +2608,7 @@ function showPracticeSheet() {
 }
 
 function backFromSheet() {
+    scrollToTop();
     document.getElementById('practiceSheetContainer').classList.remove('active');
     document.getElementById('errorNotebookContainer').classList.add('active');
 }
@@ -2612,7 +2649,7 @@ function renderSheet() {
         groups[topicId].forEach(e => {
             seq++;
             const opts = e.options ? e.options.map((o, i) => String.fromCharCode(65 + i) + '. ' + o).join('　') : '';
-            html += '<div class="sheet-item"><button class="sheet-remove" onclick="excludeSheetItem(\'' + sheetKey(e) + '\')">✕ 去掉</button>' +
+            html += '<div class="sheet-item"><button class="sheet-remove" onclick="excludeSheetItem(\'' + escapeHtml(sheetKey(e)) + '\')">✕ 去掉</button>' +
                 '<div class="sheet-q">' + seq + '. ' + escapeHtml(e.question || '') + '</div>' +
                 (opts ? '<div class="sheet-opts">' + escapeHtml(opts) + '</div>' : '') +
                 '</div>';
@@ -2736,7 +2773,7 @@ function exportProgress() {
     if (!fsrs) return;
     const data = {
         fsrs: fsrs.export(),
-        childGrade: localStorage.getItem('childGrade'),
+        childGrade: store.get('childGrade'),
         exportedAt: new Date().toISOString()
     };
     const dataStr = JSON.stringify(data, null, 2);

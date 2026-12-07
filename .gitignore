@@ -51,3 +51,7 @@ twa-project/.gradle/
 temp/
 bin/
 target/
+
+# Android 签名密钥（安全复测修正：密钥不入库，构建时条件回退 debug 密钥）
+*.jks
+*.keystore

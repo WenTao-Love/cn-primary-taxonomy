@@ -359,13 +359,15 @@ class DiagnosticEngine {
   /**
    * 获取下一道题（难度自适应）
    */
-  getNextQuestion(session) {
+  getNextQuestion(session, _depth) {
     // 定向练习模式：按平铺的题目队列逐题练习
     if (session.practiceMode && session.practiceQueue && session.practiceQueue.length > 0) {
       const qid = session.practiceQueue.shift();
       const question = this.questions.find(q => q.id === qid);
       if (!question) {
-        return this.getNextQuestion(session);
+        // 防御：队列中存在失效题ID时跳过；超过深度上限则终止，避免异常数据导致递归栈溢出
+        if ((_depth || 0) >= 20) return null;
+        return this.getNextQuestion(session, (_depth || 0) + 1);
       }
       session.currentTopicId = question.topicId;
       // 计数统一由提交动作驱动（submitAnswer/submitConfirmAnswer），出题不计数

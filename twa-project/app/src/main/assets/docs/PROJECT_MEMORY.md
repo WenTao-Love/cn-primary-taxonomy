@@ -560,3 +560,163 @@
 - 诊断题 189 个孤儿 topicId 未清理，诊断覆盖 384 个主题。
 - 可解释边 100% 为规则派生，未经人工逐条审核。
 - FSRS-6 未校准、未切换；G6 未引入。
+
+### 9.17 v2.4 边界改进：FSRS-6 影子运行 + curated 精修层 + 孤儿诊断题处置 ✅（2026-11-17）
+
+**边界 1：FSRS-6 影子运行闭环**
+- 新增 `shared/js/components/fsrs6-scheduler.js`（IIFE，浏览器/Node 通用）：官方 FSRS-6 内核，21 参数；`migrate17to21`；当天短期分支按官方 `round(delta_t)==0` 判定（已对齐 fsrs-rs `model_v6.rs` 的 `next_state_scalar`）。
+- `fsrs-engine.js`：每次作答后用 `_updateShadow6()` 并行计算 FSRS-6 间隔，写 `card.shadow6` 与 `reviewLog` 的 `shadow6IntervalDays/shadow6Stability/fsrs4IntervalDays`；新增 `getShadowStats()`；**只记录不改排期**（线上仍 FSRS-4）。h5/student 页面引入内核。
+- `scripts/evaluate-fsrs-v6.mjs` 新增 `--logs=<file>`：消费真实 reviewLog → `reports/fsrs6-shadow-stats.json`（间隔差分布/按主题/样本数建议）。
+- `test-fsrs-engine.mjs` 扩到 15 项（新增内核加载、17→21 迁移、当天/隔天分支、影子记录、影子差异），全部通过。
+- 浏览器实测（h5 standalone）：6 次作答后 reviewLog 含影子字段，`getShadowStats()` count=6、meanDiff=-38.01 天。
+- 公式对齐修正：`evaluate-fsrs-v6` 与内核同步为 `round(delta_t)` 判定（原 `dt<=0` 不严谨），重跑报告 logLoss 0.2599，结论不变。
+
+**边界 2：可解释边 curated 人工精修层**
+- 新增 `data/edge-explanations-curated.json`（覆盖表，key=`前置->目标`）；`enrich-edge-explanations.mjs` 命中时以 curated 覆盖规则结果（`explainSource=curated`），并报告未命中 key。
+- `validate.mjs` 新增 curated 表校验（key 命中、category 枚举、explain 长度）。
+- 首批精修 6 条；validate 通过：4191/4191 可解释边（rule-derived 4185 / curated 6）。
+
+**边界 3：孤儿诊断题保守处置**
+- 新增 `scripts/audit-diagnostic-questions.mjs`：审计孤儿题（引用不存在的 topicId），输出候选映射置信度（high/mid/low），默认只报告；`--apply=<map.json>` 应用人工确认映射并自动备份到 reports/。
+- 结果：735 题中孤儿 189 ID / 367 题；人工核对 high 中 7 个 ID（18 题）并应用映射（`data/diagnostic-questions-id-map.json`），孤儿降至 182/349；`evaluate-diagnostic` BKT 覆盖 65→68 主题、AUC 0.8186→0.8229。其余候选保留在 `reports/diagnostic-question-audit.json` 待确认。
+
+**验证（实测）**
+- 数据：`validate` ✓（curated 6 条全部命中合法）；`evaluate-diagnostic` ✓（1 条孤儿告警 182 个）；`audit-diagnostic-questions` ✓。
+- 评测：`evaluate-fsrs-v6` ✓（logLoss 0.2599）；`test-fsrs-engine` 15/15 ✓。
+- 构建：`build.mjs --standalone` / `build-standalone` / `build-split-standalone` / `validate-build`（151 引用 0 问题）全 EXIT=0。
+- 浏览器：h5 standalone 影子字段与 getShadowStats 实测通过。
+
+**已知边界（诚实记录）**
+- 182 个孤儿 topicId / 349 题未处置（等人工确认映射）。
+- curated 仅 6 条，绝大部分仍为规则派生。
+- FSRS-6 仍只影子运行，未切换；官方默认参数影子间隔普遍小于 FSRS-4 学习阶段固定间隔，需真实数据校准。
+
+### 9.18 v2.5 cn-math-taxonomy 文章反哺：进阶综合题 + 缺陷画像 + 跨学段标注 ✅（2026-11-22）
+
+**来源**：公众号文章《GitHub超牛的开源项目：中小学全学科知识图谱》（https://mp.weixin.qq.com/s/eh-7jJK0Mi6BT2yeLJH4Rg），介绍 cn-math-taxonomy 的图谱漫游 + 前置诊断。对照项目现状，落地文章明确提到而项目此前缺失的两点：
+
+**反哺 1：答对后的「进阶综合题」**
+- `root-cause-diagnosis.js` 新增 `_advance()`：答对后沿后继边（默认 hard，无则 soft）把未测下游综合应用插入队首，限量 `advanceLimit`（默认 2），带 `isAdvance` 标记；`start` 选项 `advanceOnCorrect/advanceLimit/advanceStrength`；`statistics.advanceCount`、`progress.advance`。
+- 两端 UI：答题页「⬆️ 进阶综合题」标签 + 进度「进阶 N」。
+- 文章依据：「答对了，系统往后出更狠的综合题」。
+
+**反哺 2：缺陷画像（概念性 vs 记忆性）+ 跨学段回溯标注**
+- 新增 `classifyDefect(topic)`：按 type/domain/name 映射记忆背诵/语言规则/概念理解/技能熟练/方法策略/表征转换/综合 + 针对性建议；`_withTopic` 输出 `defectType/defectLabel/suggestion/crossGrade`；报告 `defectSummary` 汇总。
+- 文章依据：「是时态逻辑没通，还是单纯单词没背住」→ 词汇类判记忆背诵、时态类判语言规则；「初高中衔接」「跨年级的病根」→ crossGrade 标注。
+- 两端 UI：报告「🧬 缺陷画像」块（类型 + 数量 + 口诀）、根因/不稳项带缺陷标签与「⏪跨年级」、根因下「💡 建议」、补学路线项带缺陷标签。
+
+**验证（实测）**
+- `test-root-cause-diagnosis.mjs` 扩到 31 项（新增进阶 3 项、缺陷画像/跨年级 6 项），全部通过；`test-fsrs-engine` 15/15。
+- 构建链 EXIT=0，validate-build 151 引用 0 问题。
+- 浏览器（h5 standalone，真实数据）：答对目标后 `advanced=2`、`nextIsAdvance=true`；答错流程报告 `defectSummary` 含「概念理解」；UI 实测「⬆️ 进阶综合题」标签出现、报告「记忆背诵」标签与「💡 建议」渲染正常（候选「问候与礼貌表达词汇识记」正确判为记忆背诵）。
+- 文档：DESIGN 5.7、PLAYBOOK 2.6、README、本节。
+
+**已知边界（诚实记录）**
+- 缺陷画像判据为规则化（type + 关键词），非教师逐条标注；少数名称跨类时可能偏差。
+- 进阶题默认最多 2 道，且仅沿 hard 后继；无 hard 后继时退化为 soft 后继。
+- 跨学段回溯的「跨年」仅按 grade 数值比较，未区分小学/初中/高中学段边界。
+
+### 9.19 v2.6 备份恢复 + 难度标注：AI 初中数学助手文章反哺 ✅（2026-11-22）
+
+**反哺来源**：微信文章《AI 初中数学助手》——商业软件特征「完整备份/恢复」「每题标注难易程度」等。对照项目现状：原 `data-export.js` 只读旧版下划线键（与现行 `cnpt-<role>-*` 分角色存储不一致）且只能导出不能恢复；诊断题已 100% 标注难度但答题 UI 未展示。
+
+**反哺 1：数据备份与恢复（重写 `shared/js/components/data-export.js`）**
+- 收集：`initDataExport({ role })` 显式角色（h5/student=student，teacher=teacher，缺省路径推断）；`collectAllData(role)` 基于 `CNPT.storage.create(role).keys` 读取 mastery/wrongBook/fsrs/mistakeLedger/dailyLog/diagnostic/lastVisit/days（学生含 stars）+ `cnpt-<role>-rcd-history` + 设置 + 旧键残留（legacy 段）。
+- 导出 v2.0：`exportInfo{version,role,appVersion,exportedAt} + storage + settings + rcdHistory + counts (+legacy)`，文件名 `cnpt_backup_<role>_<date>.json`；保留掌握/错题 CSV。
+- 恢复 `importFromJSON`：兼容 v2.0 与 v1.0（userData/compliance/设置）；只写备份存在字段（缺失不覆盖）；旧键回写；非法输入返回错误；角色三级取值（参数→备份 role→推断）。
+- UI：入口按钮「📦 数据备份」；面板统计（掌握/错题/FSRS 卡片/诊断历史）+「完整备份 / 恢复」（导出 JSON、恢复文件选择 + 二次确认）+ 分类 CSV + 危险清除（新键与旧键同清）。
+- 新增 `scripts/test-data-backup.mjs` 8 项（空结构/收集/往返/v1 兼容/非法/角色隔离/legacy/缺失不覆盖），全部通过。
+
+**反哺 2：题目难易程度标注**
+- 数据：诊断题 735/735 已标注（基础 392 / 中等 270 / 拔高 73），随堂题为 0。
+- 端侧：h5 与 student 根因诊断答题卡新增 `.rcd-diff-tag` 难度标签（基础蓝/中等橙/拔高红），映射复用 `CNPT.rootCause.DIFFICULTY_NAMES`。
+- 审计：新增 `scripts/audit-question-difficulty.mjs`，输出 `reports/question-difficulty-audit.json`，覆盖率 100% PASS。
+
+**验证（实测）**
+- 测试：`test-data-backup.mjs` 8/8 ✓；`test-root-cause-diagnosis.mjs` 31/31 ✓；`test-fsrs-engine.mjs` 15/15 ✓。
+- 数据：`validate.mjs` ✓；`audit-question-difficulty.mjs` PASS（735/735）。
+- 构建：`build-standalone` / `build-split-standalone` / `validate-build`（151 引用 0 问题）全 EXIT=0。
+- 浏览器（standalone）：h5 备份面板含恢复按钮/文件输入，导出 v2.0 → 清空 → 恢复 10 键且数据全部还原；h5/student 答题卡实测「难度 · 基础」（`diff-basic`）；teacher 版导出角色为 teacher。
+- 文档：DESIGN 5.8、PLAYBOOK 2.7、README、本节、反哺报告第十二节。
+
+**已知边界（诚实记录）**
+- 恢复为「覆盖式」：备份中存在的字段直接写回，不做事前逐字段对比；建议先导出当前备份再恢复。
+- 难度标签依赖题目的 `difficulty` 字段；若题目无该字段则不显示标签（数据侧已 100% 覆盖）。
+- 备份文件为明文 JSON，含学习记录，未做加密；仅本地导出/导入，不上传。
+
+### 9.20 v2.7 提示模式 + 分步自查 + 预算感知排期 + 学习画像：开源/业界调研清单反哺 ✅（2026-12-05）
+
+**反哺来源**：GitHub / 开源社区 / 微信推文调研清单（详见 `docs/RESEARCH-NOTES-v2.7.md`）：
+- fsrs-rs：`ComputeParametersVersion::Fsrs7`、`CostAdrPolicy`（时间成本纳入选卡）；FSRS-7 无公开公式规范 → 只落地「预算感知」思想为可解释启发式，不自称 FSRS-7。
+- PNAS 2025（Bastani et al.）：直接给答案的 AI 辅导几乎无益，「提示而非答案」显著提升成绩 → 提示模式 + 答错自查闭环。
+- 松鼠 Ai 步骤级错因 + 探数蚁多维错题归档 → 分步自查清单。
+- 《AI 自学数学账本》式统计（首做正确率/独立答对率/信心校准/复发率）→ 学习画像面板。
+
+**落地 1：提示模式（buildHints）**
+- `root-cause-diagnosis.js` 新增 `buildHints(question, topic)`：按缺陷类型分层最多 3 条提示，首条「先审题+考点名」，不泄正确选项（测试断言）。
+- 双端答题卡新增「💡 看提示」渐进按钮；`answer/answerConfirm` 支持第 4 参 meta `{hintUsed,selfCheck}`，`_record` 计数并写入 answers 与 `statistics.hintCount/selfCheckCount`。
+- h5/student 报告页新增「🛟 答题辅助」区块。
+
+**落地 2：分步自查（buildSelfCheck）**
+- 基础 2 项 + 缺陷专项清单（技能/概念/记忆/语言/默认）；答错后渲染清单 + 「继续 →」，不再 650ms 自动跳题（答对保持自动推进），计入 selfCheckCount。
+
+**落地 3：预算感知排期**
+- `fsrs-engine.js` 新增 `estimateReviewCost / estimateNewCost / estimateReviewValue / selectReviewWithinBudget`（价值=遗忘风险 R(t,S)=(1+19/81·t/S)^-0.5 × 错误负担 × 逾期紧迫度；耗时=基础+难度+错误+逾期；按价值/耗时贪心）。
+- `buildTodayPlan` 返回 `reviewScheduled/reviewCropped/reviewTotalCostMinutes/newLearnCostMinutes`，保留 `review` 兼容字段。
+- 今日学习台 UI：标题「今日排入 X · 约 Y 分 / 到期 Z」+「⏳ 预算外顺延」分区。
+
+**落地 4：学习画像（learning-profile.js）**
+- 共享组件 build/renderHTML，聚合掌握分布、覆盖率、分学科进度、缺陷画像累计、最该补 Top N、复习元认知、投入度、最近 5 次诊断、动态建议；学生端 `#btn-profile` + H5 同构入口，样式 `.lp-*`。
+
+**验证（实测）**
+- 测试：`test-root-cause-diagnosis.mjs` 45/45 ✓；`test-budget-plan.mjs` 8/8 ✓；`test-learning-profile.mjs` 8/8 ✓；`test-fsrs-engine.mjs` 15/15 ✓；`test-data-backup.mjs` 8/8 ✓；`test-themes.mjs` 16/16 ✓（合计 100 项）。
+- 构建：`build-standalone` / `build-split-standalone` / `validate-build`（151 引用 0 问题）全 EXIT=0。
+- 浏览器实测：student 端 —— 画像面板打开且内容正确；答题卡出现「💡 看提示」并显示分层提示；末位选项答错出现记忆类自查清单 + 「继续 →」；完成诊断报告统计「使用提示 1 次 · 触发分步自查 2 次」。H5 端 —— 画像/提示/学习台预计耗时均正常。
+- 文档：DESIGN 5.9、PLAYBOOK 2.8、README、本节、反哺报告第十三节、`docs/RESEARCH-NOTES-v2.7.md`。
+
+**已知边界（诚实记录）**
+- Cost-Adr/FSRS-7 为启发式简化，非官方算法实现；系数未用真实日志标定，后续可由 `calibrate-fsrs.mjs` 数据拟合。
+- 提示文案为规则模板（非 LLM 生成），仅覆盖 6 类缺陷分支。
+- 画像建议基于阈值规则，样本量小（如校准样本 < 10）时参考意义有限，UI 已展示样本语境。
+- 分步自查只在「根因诊断」答题路径生效；随堂练习的答错反馈走原有错题本链路，未强制自查。
+
+### 9.21 SecSkills 严苛复测：移动端安全 + WebView 加固 + 交互死区修复 ✅（2026-12-07）
+
+**复测来源**：DaoYiSec/SecSkills（道一安全 103 项安全技能索引库）——参照 `android-h1`（HackerOne 移动漏洞模式：组件暴露 / WebView file:// 信息泄露 / 数据存储）与 `skill-dfyx_code_security_review`（五阶段审计协议：侦察→模式匹配→污点追踪→验证→报告；Sink-driven / Control-driven / Config-driven 三模型）。
+
+**侦察发现**
+- M-1【配置】WebView 同开 `setAllowFileAccessFromFileURLs(true)` + `setAllowUniversalAccessFromFileURLs(true)`：file:// 页面可跨文件/跨源读取，HackerOne 经典信息泄露面。
+- M-2【配置】`android:allowBackup="true"`：诊断数据可被 adb backup 提取。
+- M-3【供应链/密钥】`twa-project/keystore.jks` 入库（2724B）+ build.gradle 硬编码默认口令 `'android'`。
+- M-4【残留】TWA LauncherActivity / FocusActivity / WebViewFallbackActivity / FileProvider 四个组件 exported=true，DEFAULT_URL 残留 `http://10.0.2.2:8080/docs/diagnostic-center.html`（离线应用不走 TWA），且造成桌面双图标。
+- Web 面 Sink 审计（Sink-driven）：appAlert 走 `textContent`、错题 note 已转义；其余 innerHTML 拼接均为本地可信 JSON，无真实注入通道，但缺统一转义。
+- 另发现：旋转/尺寸变化导致 Activity 重建丢答题进度；底部按钮被长内容遮挡，表象为"点击无反应"；错题复习永远从"最近一条"错题所属知识点开始；reviewLog / errorLog 无体积上限。
+
+**修复明细**
+
+移动面：
+1. `MainActivity.java`：两个 File URL 权限置 false；WebView 提为成员变量，新增 `onBackPressed` 回退与 `onDestroy` 释放（未引入新内部类，规避 Gradle 8.5 + AGP 8.0 + JDK 21 的 D8 NPE）。
+2. `AndroidManifest.xml`：`allowBackup=false`；MainActivity 加 `configChanges=orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout`；删除全部 TWA 遗留组件与 FileProvider。
+3. `build.gradle`：条件签名（项目 keystore 优先，缺失回退本机 debug 密钥）；`git rm --cached keystore.jks`，`.gitignore` 增加 `*.jks` / `*.keystore`。
+
+Web 面：
+4. 所有视图切换入口（startDiagnostic / startGradeDiagnostic / loadNextQuestion / showResults / backToEntry / showReview / showErrorNotebook / showPracticeSheet / backFromSheet）统一 `scrollToTop()`，消除"点击无反应"死区。
+5. `startErrorReview` 改为统计错题数、取最多者对应的 topicId。
+6. `escapeHtml` 补单引号转义；模板内 20+ 处 innerHTML 拼接统一转义（题目 / 选项 / 提示 / 解析 / 结果列表 / 学习路径 / 溯源链 / 前置关系 / 错题本 / 练习卷 / 复习列表等）。
+7. localStorage 全量改走 `store` 封装（try/catch），隐私模式 / 禁用存储不中断流程。
+8. `fsrs-engine-v2.js`：reviewLog 上限 2000、errorLog 上限 500（对齐 shared 版口径）。
+9. `diagnostic-engine-v2.js`：getNextQuestion 递归深度保护（失效题 ID 跳过，上限 20 层后返回 null 走正常结束）。
+
+**验证（实测）**
+- 测试：`node scripts/test_diagnostic_engine.js` 全过；`node scripts/test-fsrs-engine.mjs` 15/15 ✓。
+- 构建：`build-offline-v2.py` 产物 3.67MB，修复代码全部入包；`assembleRelease` BUILD SUCCESSFUL（34s，无 D8 NPE）。
+- APK 核验：`aapt dump xmltree` 确认 `allowBackup=false`、仅 MainActivity exported=true 且 `configChanges=0xda0`、TWA 组件消失；`dumpsys package` flags 中无 ALLOW_BACKUP。
+- 模拟器（雷电 127.0.0.1:5555，1920×1080）实测：① 关闭 file URL 权限后离线页完整渲染、数据加载正常；② 错题本→「复习错题」点击后答题卡出现在视口顶部（scrollToTop 生效，"点击无反应"消除）；③ 强制横屏后第 1 题状态完整保持（configChanges 生效）；④ 提交答案→防重入锁定→1.5s 自动切题→结果页统计正确；⑤ 错题本渲染（正确答案 / 你的答案 / 知识点行）正常，转义加固未破坏展示。
+- 文档：本节 + `HONEST_HEALTH_CHECK.md` 2026-12 复测更新章节 + docs→assets/docs 镜像同步。
+
+**已知边界（诚实记录）**
+- SecSkills 是索引库而非自动化扫描器，本轮按其方法论人工执行，覆盖 android-h1 与 dfyx 两大参照系，未逐条跑满 103 项。
+- `evaluate-diagnostic.mjs` 依旧 2 分钟超时未完成（历史遗留，本轮未深究）。
+- fsrs `MULTIPLIERS[2]` 为不可达死代码（consecutiveCorrect≥3 走休眠分支），保留未删；休眠抽检逾期顺延逻辑维持现状。
+- keystore.jks 虽已移出索引与后续提交，但仍在 git 历史中；彻底清除需改写历史（高风险操作，未执行），建议后续轮换该密钥。
+- TWA 依赖库代码仍随 APK 打包（manifest 已不再声明组件），不影响攻击面但增大安装体积。

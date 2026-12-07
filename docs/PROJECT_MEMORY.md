@@ -679,3 +679,44 @@
 - 提示文案为规则模板（非 LLM 生成），仅覆盖 6 类缺陷分支。
 - 画像建议基于阈值规则，样本量小（如校准样本 < 10）时参考意义有限，UI 已展示样本语境。
 - 分步自查只在「根因诊断」答题路径生效；随堂练习的答错反馈走原有错题本链路，未强制自查。
+
+### 9.21 SecSkills 严苛复测：移动端安全 + WebView 加固 + 交互死区修复 ✅（2026-12-07）
+
+**复测来源**：DaoYiSec/SecSkills（道一安全 103 项安全技能索引库）——参照 `android-h1`（HackerOne 移动漏洞模式：组件暴露 / WebView file:// 信息泄露 / 数据存储）与 `skill-dfyx_code_security_review`（五阶段审计协议：侦察→模式匹配→污点追踪→验证→报告；Sink-driven / Control-driven / Config-driven 三模型）。
+
+**侦察发现**
+- M-1【配置】WebView 同开 `setAllowFileAccessFromFileURLs(true)` + `setAllowUniversalAccessFromFileURLs(true)`：file:// 页面可跨文件/跨源读取，HackerOne 经典信息泄露面。
+- M-2【配置】`android:allowBackup="true"`：诊断数据可被 adb backup 提取。
+- M-3【供应链/密钥】`twa-project/keystore.jks` 入库（2724B）+ build.gradle 硬编码默认口令 `'android'`。
+- M-4【残留】TWA LauncherActivity / FocusActivity / WebViewFallbackActivity / FileProvider 四个组件 exported=true，DEFAULT_URL 残留 `http://10.0.2.2:8080/docs/diagnostic-center.html`（离线应用不走 TWA），且造成桌面双图标。
+- Web 面 Sink 审计（Sink-driven）：appAlert 走 `textContent`、错题 note 已转义；其余 innerHTML 拼接均为本地可信 JSON，无真实注入通道，但缺统一转义。
+- 另发现：旋转/尺寸变化导致 Activity 重建丢答题进度；底部按钮被长内容遮挡，表象为"点击无反应"；错题复习永远从"最近一条"错题所属知识点开始；reviewLog / errorLog 无体积上限。
+
+**修复明细**
+
+移动面：
+1. `MainActivity.java`：两个 File URL 权限置 false；WebView 提为成员变量，新增 `onBackPressed` 回退与 `onDestroy` 释放（未引入新内部类，规避 Gradle 8.5 + AGP 8.0 + JDK 21 的 D8 NPE）。
+2. `AndroidManifest.xml`：`allowBackup=false`；MainActivity 加 `configChanges=orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout`；删除全部 TWA 遗留组件与 FileProvider。
+3. `build.gradle`：条件签名（项目 keystore 优先，缺失回退本机 debug 密钥）；`git rm --cached keystore.jks`，`.gitignore` 增加 `*.jks` / `*.keystore`。
+
+Web 面：
+4. 所有视图切换入口（startDiagnostic / startGradeDiagnostic / loadNextQuestion / showResults / backToEntry / showReview / showErrorNotebook / showPracticeSheet / backFromSheet）统一 `scrollToTop()`，消除"点击无反应"死区。
+5. `startErrorReview` 改为统计错题数、取最多者对应的 topicId。
+6. `escapeHtml` 补单引号转义；模板内 20+ 处 innerHTML 拼接统一转义（题目 / 选项 / 提示 / 解析 / 结果列表 / 学习路径 / 溯源链 / 前置关系 / 错题本 / 练习卷 / 复习列表等）。
+7. localStorage 全量改走 `store` 封装（try/catch），隐私模式 / 禁用存储不中断流程。
+8. `fsrs-engine-v2.js`：reviewLog 上限 2000、errorLog 上限 500（对齐 shared 版口径）。
+9. `diagnostic-engine-v2.js`：getNextQuestion 递归深度保护（失效题 ID 跳过，上限 20 层后返回 null 走正常结束）。
+
+**验证（实测）**
+- 测试：`node scripts/test_diagnostic_engine.js` 全过；`node scripts/test-fsrs-engine.mjs` 15/15 ✓。
+- 构建：`build-offline-v2.py` 产物 3.67MB，修复代码全部入包；`assembleRelease` BUILD SUCCESSFUL（34s，无 D8 NPE）。
+- APK 核验：`aapt dump xmltree` 确认 `allowBackup=false`、仅 MainActivity exported=true 且 `configChanges=0xda0`、TWA 组件消失；`dumpsys package` flags 中无 ALLOW_BACKUP。
+- 模拟器（雷电 127.0.0.1:5555，1920×1080）实测：① 关闭 file URL 权限后离线页完整渲染、数据加载正常；② 错题本→「复习错题」点击后答题卡出现在视口顶部（scrollToTop 生效，"点击无反应"消除）；③ 强制横屏后第 1 题状态完整保持（configChanges 生效）；④ 提交答案→防重入锁定→1.5s 自动切题→结果页统计正确；⑤ 错题本渲染（正确答案 / 你的答案 / 知识点行）正常，转义加固未破坏展示。
+- 文档：本节 + `HONEST_HEALTH_CHECK.md` 2026-12 复测更新章节 + docs→assets/docs 镜像同步。
+
+**已知边界（诚实记录）**
+- SecSkills 是索引库而非自动化扫描器，本轮按其方法论人工执行，覆盖 android-h1 与 dfyx 两大参照系，未逐条跑满 103 项。
+- `evaluate-diagnostic.mjs` 依旧 2 分钟超时未完成（历史遗留，本轮未深究）。
+- fsrs `MULTIPLIERS[2]` 为不可达死代码（consecutiveCorrect≥3 走休眠分支），保留未删；休眠抽检逾期顺延逻辑维持现状。
+- keystore.jks 虽已移出索引与后续提交，但仍在 git 历史中；彻底清除需改写历史（高风险操作，未执行），建议后续轮换该密钥。
+- TWA 依赖库代码仍随 APK 打包（manifest 已不再声明组件），不影响攻击面但增大安装体积。

@@ -411,6 +411,7 @@ function celebrateStar() {
 - **内核（fsrs-scheduler.js）**：FSRS-4，17 参数 w0..w16，零依赖。状态为稳定性 S / 难度 D / 可提取性 R；`R(t) = (1 + FACTOR·t/S)^DECAY`（FACTOR=19/81，DECAY=-0.5）；目标保留率 r=0.9 时间隔 `I = S/FACTOR·(r^(1/DECAY) − 1)`；评分 1..4 = Again/Hard/Good/Easy，Again 走独立分支 `S' = w10·D^(−w11)·((S+1)^w12 − 1)`。
 - **混合调度**：学习阶段（连续独立答对 ≤ 6 步）沿用短间隔 20 分钟 / 1 小时 / 1 天 / 3 天 / 7 天 / 30 天；之后进入复习期，间隔由 FSRS 稳定性折算天数。业务规则不变（连续 3 次独立答对休眠、60 天抽检、首做/重测分离、信心校准、错因与低级失误台账）。
 - **参数注入**：`data/fsrs-params.json` → 构建生成 `shared/data/fsrs-params.js` 并注入 `window.__CNPT_FSRS_PARAMS__`；`scripts/calibrate-fsrs.mjs` 用导出日志做 17 参数校准（log loss），当前为 FSRS-4 默认值（`calibrated=false`）。
+- **FSRS-6 影子运行（v2.4）**：`fsrs6-scheduler.js` 提供官方 FSRS-6 内核（21 参数，当天短期分支按 `round(delta_t)==0` 判定）；`fsrs-engine` 每次作答并行计算 FSRS-6 间隔写入 `card.shadow6` 与 `reviewLog`（`shadow6IntervalDays/shadow6Stability` + 线上 `fsrs4IntervalDays`），**只观察不改排期**；`getShadowStats()` 汇总，`scripts/evaluate-fsrs-v6.mjs --logs` 离线消费。FSRS-6 选型结论见 `docs/开源项目借鉴反哺报告-第四批.md`。
 - **存储 v3**：卡片新增 `stability/difficulty/reps/migratedFrom`；v2→v3 迁移补字段且 **nextReview 不变**，避免排期突变；`export/import` 版本号 3。
 - **首做与重测分离**：`firstAttempts` 只记录每个知识点的第一次作答；重测（retest）、盲测（blind）不计入首做正确率，`getFirstAttemptAccuracy()` 单独统计（含独立作答子项）。
 - **信心校准**：练习作答前记录 25/50/75/100 四档信心，`getCalibrationBias()` 输出校准偏差。
@@ -491,7 +492,7 @@ function celebrateStar() {
 
 ### 5.6.8 可解释边与反向链接（v2.3）
 
-- **数据层**：`scripts/enrich-edge-explanations.mjs` 对全部依赖边派生 `category`（九类：概念理解/技能操作/计算能力/空间观念/量感与单位/阅读表达/工具使用/常识经验/其他）、`explain`（「T」依赖「P」：类别前提。+ 原因）、`explainSource`（`rule-derived` / `curated`）；`validate.mjs` 校验枚举与长度并报告分布，schema `additionalProperties:false` 同步。
+- **数据层**：`scripts/enrich-edge-explanations.mjs` 对全部依赖边派生 `category`（九类：概念理解/技能操作/计算能力/空间观念/量感与单位/阅读表达/工具使用/常识经验/其他）、`explain`（「T」依赖「P」：类别前提。+ 原因）、`explainSource`（`rule-derived` / `curated`）；人工精修走 `data/edge-explanations-curated.json` 覆盖表（key=`前置->目标`，命中即 `curated` 且优先于规则派生）；`validate.mjs` 校验枚举/长度/curated 命中并报告分布，schema `additionalProperties:false` 同步。
 - **页面层**（`node-detail.js`）：前置链路展示类别 chip + 具体原因 + 「N 个直接前置 · 不补会听不懂」/「N 个 · 有基础更轻松」；后续链路展示「被 N 个知识点依赖」，超过 5 个折叠进 `<details>`。
 - **浏览器端字段链路**：`shared/js/core/indices.js` 构造 edge 时必须保留 `category/explain/explainSource`，否则页面 chip 不显示（已修复并复验）。
 - **定位**：把 `reason` 从自由文本升级为语义化、可统计、可精修的边属性，为后续路径代价函数与边质量评测打底。
@@ -512,6 +513,8 @@ function celebrateStar() {
 5. **回溯**：薄弱点沿 **hard 前置边** BFS 往回查（soft 边只作参考不回溯）；一直查到没有更薄弱的前置为止。
 6. **根因**：薄弱点中「没有更薄弱 hard 前置」的知识点，即「病根」。
 7. **补学路线**：把「根因 → 目标」之间未掌握的点按拓扑序（`CNPT.path`）排成一条路线，报告页一键「开始补学第一个」直接跳转练习。
+8. **进阶综合题**：答对某知识点后，沿其次继边（默认 hard）把未测的下游综合应用**插入队首**，限量（默认 2 道）——对应文章「答对了，系统往后出更狠的综合题」。
+9. **缺陷画像与跨学段标注**：每个薄弱/不稳/根因/补学项带 `defectType/defectLabel/suggestion`（记忆背诵/语言规则/概念理解/技能熟练/方法策略/表征转换/综合），并标注 `crossGrade`（与目标不同年级，如高一函数 → 初中二次函数）。
 
 ### 5.7.2 题目三级回退
 
@@ -519,15 +522,16 @@ function celebrateStar() {
 
 ### 5.7.3 接口与存储
 
-- `window.CNPT.rootCause.create(role)` → 引擎实例；`start(targetId, {maxQuestions:15, confirmOnFail, autoBacktrack, backtrackStrength, isMastered})`、`next(session)`、`answer(session, qid, idx)`、`answerConfirm(...)`、`finish(session)`、`buildRemedialPath(...)`、`getHistory/clearHistory/exportReport`、`expandUntested(session)`（盲区再测）、`getPathGraphData(report)`/`renderPathGraphSVG(report)`（根因路径图）。
+- `window.CNPT.rootCause.create(role)` → 引擎实例；`start(targetId, {maxQuestions:15, confirmOnFail, autoBacktrack, backtrackStrength, advanceOnCorrect, advanceLimit, advanceStrength, isMastered})`、`next(session)`、`answer(session, qid, idx)`、`answerConfirm(...)`、`finish(session)`、`buildRemedialPath(...)`、`getHistory/clearHistory/exportReport`、`expandUntested(session)`（盲区再测）、`getPathGraphData(report)`/`renderPathGraphSVG(report)`（根因路径图）、`classifyDefect(topic)`（缺陷画像）。
 - 历史：localStorage `cnpt-<role>-rcd-history`，上限 20 条；报告可导出 JSON。
-- 结果结构：`target / statistics / rootCauses / weak / unstable / untested / mastered / remedialPath / answers`。
+- 结果结构：`target / statistics(含 advanceCount) / rootCauses / weak / unstable / untested / mastered / remedialPath / defectSummary / answers`；各知识点项含 `defectType/defectLabel/suggestion/crossGrade`。
 
 ### 5.7.4 端侧接入
 
 - **学生版**（`student-web/js/student.js`）：今日学习台入口 + 详情「🔍 根因诊断」按钮 + 弹层；`isTopicMastered` 取 storage mastered 或 FSRS dormant/连续答对≥2。
 - **H5**（`h5/index.html` + `h5/js/app.js` + `h5/css/style.css`）：`#btn-rcd` 入口 + `#rcd-modal` 底部弹层；答题复用 `.practice-question/.practice-option` 组件与正误态；全局桥接 `window._h5StartRcd`（替代 inline onclick，防 XSS）。
-- **回归测试**：`scripts/test-root-cause-diagnosis.mjs`（20 项：目标优先、薄弱/掌握、根因、路线、历史、确认题→不稳、不稳不回溯、盲区再测、路径图数据/SVG）。
+- **回归测试**：`scripts/test-root-cause-diagnosis.mjs`（31 项：目标优先、薄弱/掌握、根因、路线、历史、确认题→不稳、不稳不回溯、盲区再测、路径图数据/SVG、进阶综合题（答对向上/限量）、缺陷画像分类、根因跨年级标注、缺陷汇总）。
+- **端侧新元素**：答题页「⬆️ 进阶综合题」标签 + 进度「进阶 N」；报告页「🧬 缺陷画像」块（类型标签 + 数量 + 口诀）、根因/不稳项带缺陷标签与「⏪跨年级」、根因下「💡 建议」、补学路线项带缺陷标签。
 
 ### 5.7.5 根因路径图与盲区再测
 
@@ -542,6 +546,62 @@ function celebrateStar() {
 - **端侧**：学生版 `#btn-theme` → `#theme-modal`（列表 → 详情 → 「开始主题学习」→ 关闭弹层并 `showTopicDetail(first)`）；H5 同构（`showNodeDetail`）。主题挂接点多为道法/信息科技母点、几乎无随堂题，因此闭环走**详情页**（查看内容 + 标记掌握），不依赖自动生成练习。
 - **注入**：4 个构建脚本统一注入 `window.__CNPT_THEMES__`；split 版另生成 `standalone-data/themes.js`。
 - **测试**：`scripts/test-themes.mjs` 16 项（数据完整性、关联点存在、组件 API、未知主题空路径）。
+
+## 五点八、数据备份与题目难度标注设计（v2.6）
+
+> 反哺来源：AI 初中数学助手（微信文章）——「完整备份/恢复」「每题标注难易程度」。
+
+### 5.8.1 数据备份与恢复（`shared/js/components/data-export.js`）
+
+- **定位**：原导出组件只读旧版下划线键（`cnpt_mastery` 等），与现行分角色存储（`cnpt-<role>-*`）不一致且**只能导出不能恢复**；v2.6 重写为备份 / 导出 / 恢复一体。
+- **收集**：`initDataExport({ role })` 显式角色（h5/student=student，teacher=teacher，缺省按路径推断）；`collectAllData(role)` 基于 `CNPT.storage.create(role).keys` 读取：`mastery / wrongBook / fsrs / mistakeLedger / dailyLog / diagnostic / lastVisit / days`（学生另 `stars`）+ `cnpt-<role>-rcd-history` + 设置（theme/fontSize/onboarding）+ 旧键残留（`legacy` 段，仅在存在时携带）。
+- **导出结构 v2.0**：`exportInfo{ version, exportedAt, appName, appVersion, role } + storage + settings + rcdHistory + counts (+ legacy)`；文件名 `cnpt_backup_<role>_<date>.json`。
+- **恢复 `importFromJSON(parsed, role)`**：兼容 v2.0（`storage/legacy`）与 v1.0（`userData/compliance/设置`）；角色取自参数 → 备份 `exportInfo.role` → 自动推断；**只写备份中存在的字段**（缺失字段不覆盖现有数据，防止误清空）；旧键写回同名旧键；非法输入（null/数组/字符串）返回 `{ok:false,error}`。
+- **UI**：入口按钮「📦 数据备份」；面板含统计（掌握/错题/FSRS 卡片/诊断历史）、「完整备份 / 恢复」区（导出 JSON + 恢复 JSON + 隐藏 file input，恢复前二次确认）、分类 CSV、危险清除（同时清新键与旧键）。
+- **测试**：`scripts/test-data-backup.mjs` 8 项（空结构 / 有数据收集 / 导出→清空→导入往返 / v1.0 兼容 / 非法输入 / 角色隔离 / legacy 回写 / 缺失字段不覆盖）。
+
+### 5.8.2 题目难易程度标注
+
+- **数据**：`data/diagnostic-questions.json` 735 题 difficulty 覆盖率 100%（基础 392 / 中等 270 / 拔高 73）；`topics.json` 随堂题为 0（题目走诊断题库 + 三级回退）。
+- **端侧**：根因诊断答题卡在主题行前显示 `难度 · 基础/中等/拔高` 标签（`.rcd-diff-tag diff-basic|diff-medium|diff-hard`，h5 与 student 双端）；难度名映射复用 `CNPT.rootCause.DIFFICULTY_NAMES`。
+- **审计**：`scripts/audit-question-difficulty.mjs` 统计诊断题 / 随堂题难度覆盖与分布，输出 `reports/question-difficulty-audit.json`，全部标注且无未知值时退出码 0。
+
+## 五点九、提示模式 · 分步自查 · 预算感知排期 · 学习画像（v2.7）
+
+> 反哺来源：开源/业界调研清单（fsrs-rs FSRS-7/Cost-Adr、PNAS 2025「提示而非答案」实验、松鼠 Ai 步骤级错因、探数蚁多维错题归档、AI 自学数学账本式学习统计）。详细调研与接入点见 `docs/RESEARCH-NOTES-v2.7.md`。
+
+### 5.9.1 提示模式（`buildHints`）
+
+- **依据**：直接给答案的 AI 辅导对成绩几乎无益；分层提示（不报答案）显著提升学习效果（Bastani et al., PNAS 2025）。
+- **实现**：`shared/js/components/root-cause-diagnosis.js` 新增独立函数 `buildHints(question, topic)`——按 `classifyDefect(topic).defectType` 分层生成最多 3 条提示：首条固定「先审题 + 考点名」，其余按 memory/language/concept/skill/meta/representation 分支；**不给出正确选项内容**（有测试断言）。
+- **端侧**：h5 与 student 答题卡在选项下方渲染 `💡 看提示（先别急着答）` 按钮，点击渐进显示（`hintLevel` 计数，按钮文案变为「再看一条（n/3）」）；作答时经 `answer(session, qid, idx, { hintUsed })` 记录 `hintUsed=true`（引擎 `_record` 累加 `session.hintCount` 并写入每条 answer 与 `statistics.hintCount`）。
+- **测试**：`test-root-cause-diagnosis.mjs` 45 项（新增 14 项覆盖提示数量/不泄答案/计数/不影响判分）。
+
+### 5.9.2 分步自查清单（`buildSelfCheck`）
+
+- **依据**：把错题从「题目+答案」升级为「错在哪一步」（松鼠 Ai / 探数蚁）。
+- **实现**：`buildSelfCheck(question, topic)` 返回基础 2 项 + 缺陷专项：技能类含「列式/运算顺序/符号/单位格式/代入验证」，概念类含「定义性质/一句话解释/对照选项」，记忆类含「准确再现/换语境」，语言类含「主干/时态语态单复数/代入通顺」。
+- **闭环改动**：答错后不再 650ms 自动跳题——改为渲染自查清单 + 「继续 →」按钮（`selfCheckCount++`，学生主动确认后才进入下一题）；答对保持原自动推进。报告页新增「🛟 答题辅助」区块展示提示/自查次数。
+- **导出**：`hintCount/selfCheckCount` 随报告 JSON 导出（data-export v2.0），备份往返保持一致。
+
+### 5.9.3 预算感知排期（fsrs-rs Cost-Adr 启发）
+
+- **依据**：fsrs-rs 的 `CostAdrPolicy` 将「每张卡的复习时间成本」纳入选卡，在每日时间预算内最大化记忆收益（FSRS-7 无公开公式规范，本项目落地为可解释启发式，代码注释已注明，不自称实现 FSRS-7）。
+- **实现**：`fsrs-engine.js` 新增
+  - `estimateReviewCost(card, topic)`：基础耗时 + 难度系数 + 错误负担 + 逾期加成（分钟，上限约 12）；
+  - `estimateNewCost(topic)`：新学保守中值；
+  - `estimateReviewValue(card)`：遗忘风险（简化幂律保持率 `R(t,S)=(1+19/81·t/S)^-0.5`，与 FSRS 同族）× 错误负担 × 逾期紧迫度；
+  - `selectReviewWithinBudget(ids, topicMap, budgetMinutes)`：按「价值/耗时」贪心选卡，超预算者顺延。
+- **集成**：`buildTodayPlan` 在 `reviewRemainingMinutes`（37 分钟封顶的一半预算 − 今日已用）内选卡，返回 `reviewScheduled`（带 `_cost/_value`）/ `reviewCropped` / `reviewTotalCostMinutes` / `newLearnCostMinutes`，`summary` 相应改写；保留原 `review` 字段向后兼容。
+- **UI**：今日学习台标题显示「今日排入 X · 约 Y 分 / 到期 Z」，新增「⏳ 预算外顺延」分区，新学区显示预计耗时。
+- **测试**：`scripts/test-budget-plan.mjs` 8 项（估算单调性、贪心不超预算、预算 0、保底一张、耗尽裁剪、封顶顺延）。
+
+### 5.9.4 学习画像（`learning-profile.js`）
+
+- **定位**：把散落在 storage / FSRS / rcd-history 的学习信号聚合成一个可执行的画像面板（学生端 `#btn-profile`，h5 同构）。
+- **聚合维度**：掌握分布（mastered/learning + 最近报告的 weak/unstable/untested）、图谱覆盖率、分学科进度、缺陷画像累计、当前最该补 Top N（带跨学段标注）、复习与元认知（首做正确率 / 独立答对率 / 信心校准 / 30 天复发率 / 到期卡片）、投入度（连续天数 / 今日分钟 / 星星）、最近 5 次诊断（含提示/自查次数）、可执行建议（按信号动态生成）。
+- **形态**：共享组件 `CNPT.components.learningProfile.build(role, {storage, topicMap, fsrs})` + `renderHTML(profile)`，纯只读 localStorage；弹层样式 `.lp-*` 双端一致。
+- **测试**：`scripts/test-learning-profile.mjs` 8 项（空数据兜底、统计正确性、缺陷排序、建议触发、HTML 转义）。
 
 ## 六、后续路线图
 
